@@ -4,7 +4,9 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.kzaller.parlor.ParlorApplication
+import com.kzaller.parlor.data.Attached
 import com.kzaller.parlor.data.Conversation
+import com.kzaller.parlor.data.takes
 import com.kzaller.parlor.data.InboxRow
 import com.kzaller.parlor.data.Message
 import com.kzaller.parlor.data.MessageStore
@@ -45,6 +47,8 @@ data class ChatState(
     val conversation: Conversation,
     val messages: List<Message>, // newest first
     val route: Route,
+    /** Whether this can go out without leaving for the other app. */
+    val takes: (Attached) -> Boolean = { false },
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -82,7 +86,7 @@ class ParlorViewModel(application: Application) : AndroidViewModel(application) 
         ) { c, messages, handles ->
             c?.let {
                 val newest = messages.firstOrNull { m -> !m.fromMe }
-                ChatState(it, messages, routeFor(it, handles[id], app.sender.smsAllowed(), newest != null && newest.providerKey == null))
+                ChatState(it, messages, routeFor(it, handles[id], app.sender.smsAllowed(), newest != null && newest.providerKey == null)) { a -> handles[id]?.takes(a) == true }
             }
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
@@ -139,6 +143,16 @@ class ParlorViewModel(application: Application) : AndroidViewModel(application) 
         openChat.value = null
         app.forgetEverything()
         ParlorListenerService.rescan()
+    }
+
+    suspend fun attach(uri: android.net.Uri) = app.files.take(uri)
+
+    /** Sends [a] from here if the other app allows it. Otherwise returns how to open that app with it. */
+    fun sendFile(c: Conversation, text: String, a: Attached): android.content.Intent? {
+        val handle = app.notifications.handles.value[c.id]
+        if (handle == null || !handle.takes(a)) return app.files.handOver(c, handle, a, text)
+        app.scope.launch { app.sender.sendFile(c.id, text, a) }
+        return null
     }
 
     fun contentIntentFor(id: String) = app.notifications.handles.value[id]?.open

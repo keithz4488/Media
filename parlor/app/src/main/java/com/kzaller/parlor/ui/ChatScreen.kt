@@ -1,6 +1,30 @@
 package com.kzaller.parlor.ui
 
 import android.util.Patterns
+import android.net.Uri
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.content.MediaType
+import androidx.compose.foundation.content.consume
+import androidx.compose.foundation.content.contentReceiver
+import androidx.compose.foundation.content.hasMediaType
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
+import androidx.compose.material.icons.rounded.AttachFile
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
+import com.kzaller.parlor.data.Attached
+import com.kzaller.parlor.data.isStandIn
+import kotlinx.coroutines.launch
+import java.io.File
 import android.view.ContextThemeWrapper
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
@@ -102,6 +126,8 @@ class ChatActions(
     /** Null when the inbox is showing alongside. */
     val back: (() -> Unit)? = null,
     val send: (String) -> Unit = {},
+    val attach: suspend (Uri) -> Attached? = { null },
+    val sendFile: (String, Attached) -> Unit = { _, _ -> },
     val retry: (Long) -> Unit = {},
     val openOriginal: () -> Unit = {},
     val seen: () -> Unit = {},
@@ -172,6 +198,7 @@ fun ChatScreen(state: ChatState, actions: ChatActions) {
                         onReact = if (state.route == Route.NONE) null else ({ react(m, it) }),
                         onMore = { pickFor = m },
                         onRetry = { actions.retry(m.id) },
+                        onOpen = actions.openOriginal,
                     )
                 }
             }
@@ -183,7 +210,7 @@ fun ChatScreen(state: ChatState, actions: ChatActions) {
                 .fillMaxWidth().glass(haze, gameShape(4, 4.dp)),
         ) {
             if (state.route == Route.NONE) CannotReply(c.source, c.isGroup, actions.openOriginal)
-            else Composer(c.id, c.source, state.route, actions.send)
+            else Composer(c.id, c.source, state.route, state.takes, actions)
         }
     }
     pickFor?.let { m -> EmojiSheet({ pickFor = null }) { react(m, it); pickFor = null } }
@@ -195,7 +222,7 @@ private fun together(a: Message, b: Message) = a.fromMe == b.fromMe && a.sender 
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Bubble(m: Message, source: Source, group: Boolean, joinsOlder: Boolean, joinsNewer: Boolean, reactions: List<Reaction>, onReact: ((String) -> Unit)?, onMore: () -> Unit, onRetry: () -> Unit) {
+private fun Bubble(m: Message, source: Source, group: Boolean, joinsOlder: Boolean, joinsNewer: Boolean, reactions: List<Reaction>, onReact: ((String) -> Unit)?, onMore: () -> Unit, onRetry: () -> Unit, onOpen: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     var selecting by remember { mutableStateOf(false) }
     val room = LocalRoom.current
@@ -227,6 +254,14 @@ private fun Bubble(m: Message, source: Source, group: Boolean, joinsOlder: Boole
                     )
                 }
                 if (selecting) SelectionContainer { words() } else words()
+                if (source != Source.TEXTS && !m.fromMe && m.attachment == null && isStandIn(m.text)) Row(
+                    Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp).clip(gameShape(2, 4.dp)).background(lamp.bubble)
+                        .clickable(role = Role.Button, onClick = onOpen).heightIn(min = 48.dp).padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Rounded.Image, null, Modifier.size(20.dp), tint = lamp.onBubble)
+                    Text("See it in ${source.label}", Modifier.padding(start = 8.dp), style = MaterialTheme.typography.labelLarge, color = lamp.onBubble)
+                }
             }
         }
         if (reactions.isNotEmpty()) Row(
@@ -311,32 +346,92 @@ internal fun linked(text: String): AnnotatedString = buildAnnotatedString {
         // Skip the domain half of an email address.
         if (m.start() > 0 && text[m.start() - 1] == '@') continue
         val url = m.group()
+        // Android counts "kiss.\uD83D\uDE18" as an address.
+        val ending = url.substringBefore('/').substringBefore('?').substringBefore(':').substringAfterLast('.')
+        if ("://" !in url && !ending.all { it.isLetterOrDigit() }) continue
         val full = if (url.contains("://")) url else "https://$url"
         addLink(LinkAnnotation.Url(full, linkStyle), m.start(), m.end())
     }
 }
 
+private val AttachedSaver = listSaver<MutableState<Attached?>, String>(
+    save = { it.value?.run { listOf(path, name, type) }.orEmpty() },
+    restore = { mutableStateOf(it.takeIf { it.size == 3 }?.let { (path, name, type) -> Attached(path, name, type) }) },
+)
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Composer(chatId: String, source: Source, route: Route, onSend: (String) -> Unit) {
+private fun Composer(chatId: String, source: Source, route: Route, takes: (Attached) -> Boolean, actions: ChatActions) {
     val room = LocalRoom.current
     val lamp = room.lamp(source)
-    var draft by rememberSaveable(chatId) { mutableStateOf("") }
-    val hint = if (route == Route.SMS) "Text message" else "Reply in ${if (source == Source.TEXTS) "Messages" else source.label}"
-    Row(Modifier.padding(6.dp), verticalAlignment = Alignment.Bottom) {
-        Box(Modifier.weight(1f).heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 12.dp), contentAlignment = Alignment.CenterStart) {
-            if (draft.isEmpty()) Text(hint, style = MaterialTheme.typography.bodyLarge, color = room.quiet)
-            BasicTextField(
-                draft, { draft = it }, Modifier.fillMaxWidth().semantics { contentDescription = hint }, maxLines = 6,
-                textStyle = MaterialTheme.typography.bodyLarge.copy(color = room.ink), cursorBrush = SolidColor(lamp.light),
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-            )
+    val app = appName(source)
+    val draft = rememberSaveable(chatId, saver = TextFieldState.Saver) { TextFieldState() }
+    var file by rememberSaveable(chatId, saver = AttachedSaver) { mutableStateOf(null) }
+    var menu by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val take = { uri: Uri? ->
+        if (uri != null) scope.launch {
+            val taken = actions.attach(uri)
+            if (taken != null) file = taken else Toast.makeText(context, "Could not read that file", Toast.LENGTH_SHORT).show()
         }
-        val ready = draft.isNotBlank()
-        val fill by animateColorAsState(if (ready) lamp.bubble else room.line, label = "send")
-        Box(
-            Modifier.size(48.dp).clip(gameShape(2, 4.dp)).background(fill).clickable(ready, role = Role.Button) { onSend(draft); draft = "" },
-            contentAlignment = Alignment.Center,
-        ) { Icon(Icons.Rounded.ArrowUpward, "Send", tint = if (ready) lamp.onBubble else room.quiet) }
+    }
+    val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { take(it) }
+    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { take(it) }
+    val hint = if (route == Route.SMS) "Text message" else "Reply in ${if (source == Source.TEXTS) "Messages" else source.label}"
+    Column(Modifier.padding(6.dp)) {
+        file?.let { f ->
+            Row(Modifier.fillMaxWidth().padding(start = 6.dp, top = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (f.isImage) AsyncImage(File(f.path), null, Modifier.size(64.dp).clip(gameShape(2, 4.dp)), contentScale = ContentScale.Crop)
+                else Box(Modifier.size(64.dp).clip(gameShape(2, 4.dp)).background(room.raised), contentAlignment = Alignment.Center) {
+                    Icon(if (f.type.startsWith("video/")) Icons.Rounded.Movie else Icons.AutoMirrored.Rounded.InsertDriveFile, null, tint = lamp.light)
+                }
+                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                    Text(f.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        if (takes(f)) "Ready to send" else "Opens $app to finish sending",
+                        style = MaterialTheme.typography.bodySmall, color = room.quiet,
+                    )
+                }
+                IconButton({ file = null }) { Icon(Icons.Rounded.Close, "Remove ${f.name}") }
+            }
+        }
+        Row(verticalAlignment = Alignment.Bottom) {
+            Box {
+                IconButton({ menu = true }, Modifier.size(48.dp)) { Icon(Icons.Rounded.Add, "Add a photo or file", tint = lamp.light) }
+                DropdownMenu(menu, { menu = false }, shape = gameShape(3, 4.dp), containerColor = room.ground, border = BorderStroke(1.dp, room.line)) {
+                    DropdownMenuItem({ Text("Photo, video or GIF") }, {
+                        menu = false; pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                    }, leadingIcon = { Icon(Icons.Rounded.Image, null) })
+                    DropdownMenuItem({ Text("File") }, { menu = false; pickFile.launch(arrayOf("*/*")) }, leadingIcon = { Icon(Icons.Rounded.AttachFile, null) })
+                }
+            }
+            Box(Modifier.weight(1f).heightIn(min = 48.dp).padding(start = 4.dp, end = 12.dp, top = 12.dp, bottom = 12.dp), contentAlignment = Alignment.CenterStart) {
+                if (draft.text.isEmpty()) Text(hint, style = MaterialTheme.typography.bodyLarge, color = room.quiet, maxLines = 1)
+                BasicTextField(
+                    draft,
+                    // GIFs and stickers from the keyboard, and pasted pictures.
+                    Modifier.fillMaxWidth().semantics { contentDescription = hint }.contentReceiver { content ->
+                        if (!content.hasMediaType(MediaType.Image)) content
+                        else content.consume { item -> item.uri?.let { take(it) } != null }
+                    },
+                    lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 6),
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = room.ink), cursorBrush = SolidColor(lamp.light),
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                )
+            }
+            val ready = draft.text.isNotBlank() || file != null
+            val fill by animateColorAsState(if (ready) lamp.bubble else room.line, label = "send")
+            Box(
+                Modifier.size(48.dp).clip(gameShape(2, 4.dp)).background(fill).clickable(ready, role = Role.Button) {
+                    val words = draft.text.toString()
+                    val f = file
+                    if (f == null) actions.send(words) else actions.sendFile(words, f)
+                    draft.clearText(); file = null
+                },
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.Rounded.ArrowUpward, "Send", tint = if (ready) lamp.onBubble else room.quiet) }
+        }
     }
 }
 

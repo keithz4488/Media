@@ -83,6 +83,7 @@ dependencies {
 
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.coil.compose)
+    implementation(libs.coil.gif)
     implementation(libs.haze)
     implementation(libs.androidx.emoji2.emojipicker)
 

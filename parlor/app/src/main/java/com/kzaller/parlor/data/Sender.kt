@@ -11,10 +11,12 @@ import android.net.Uri
 import android.os.Build
 import android.telephony.SmsManager
 import android.util.Log
+import android.webkit.MimeTypeMap
 import com.kzaller.parlor.ParlorApplication
 import com.kzaller.parlor.notify.NotificationInbox
 import com.kzaller.parlor.notify.ReplyHandle
 import kotlinx.coroutines.launch
+import java.io.File
 
 enum class Route { SMS, APP_REPLY, NONE }
 
@@ -32,7 +34,7 @@ fun routeFor(c: Conversation, handle: ReplyHandle?, smsAllowed: Boolean, newestI
     }
 }
 
-class Sender(private val context: Context, private val store: MessageStore, private val inbox: NotificationInbox) {
+class Sender(private val context: Context, private val store: MessageStore, private val inbox: NotificationInbox, private val files: Attachments) {
     private val dao = store.dao
 
     fun smsAllowed() = context.checkSelfPermission(Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED
@@ -57,8 +59,22 @@ class Sender(private val context: Context, private val store: MessageStore, priv
         return dao.message(id)?.delivery != Delivery.FAILED
     }
 
+    /** A picture, through the other app's own reply box. Only for a chat whose handle [takes] it. */
+    suspend fun sendFile(conversationId: String, text: String, a: Attached) {
+        val kept = files.keep(a)
+        val id = store.addOutgoing(conversationId, text, System.currentTimeMillis(), Uri.fromFile(kept).toString())
+        val went = runCatching { inbox.reply(conversationId, text.trim(), files.share(kept.path), a.type) }.onFailure { Log.w("Parlor", "Picture not sent", it) }.getOrDefault(false)
+        if (went) dao.moveDelivery(id, Delivery.SENDING, Delivery.SENT) else dao.markFailed(id)
+    }
+
     suspend fun retry(messageId: Long) {
         val m = dao.message(messageId)?.takeIf { it.delivery == Delivery.FAILED } ?: return
+        val kept = m.attachment?.let { Uri.parse(it).path }?.let(::File)?.takeIf { it.exists() }
+        if (kept != null) {
+            val type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(kept.extension.lowercase()) ?: "image/*"
+            if (inbox.reply(m.conversationId, m.text, files.share(kept.path), type)) dao.update(m.copy(delivery = Delivery.SENT, at = System.currentTimeMillis()))
+            return
+        }
         dao.deleteMessage(messageId)
         send(m.conversationId, m.text)
     }

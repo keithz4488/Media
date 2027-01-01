@@ -18,6 +18,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
@@ -176,6 +177,40 @@ class ScreenshotTest {
         compose.onNodeWithContentDescription("You reacted \u2764\uFE0F").assertIsDisplayed()
         compose.onNodeWithText(sent.single()).assertDoesNotExist()
         save("reactions")
+    }
+    @Test fun addingAPicture() {
+        val picture = java.io.File.createTempFile("beach", ".png").apply {
+            val b = android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF3FA7D6.toInt()) }
+            outputStream().use { b.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        val sent = mutableListOf<Pair<String, com.kzaller.parlor.data.Attached>>()
+        val base = chat(Source.MESSENGER, Route.APP_REPLY)
+        val state = base.copy(messages = listOf(Message(30, "x", "Priya Raman", "Sent a GIF.", ago(0))) + base.messages)
+        var opened = 0
+        val picked = com.kzaller.parlor.data.Attached(picture.path, "beach.png", "image/png")
+        val registry = object : androidx.activity.result.ActivityResultRegistry() {
+            override fun <I, O> onLaunch(code: Int, contract: androidx.activity.result.contract.ActivityResultContract<I, O>, input: I, options: androidx.core.app.ActivityOptionsCompat?) {
+                dispatchResult(code, android.net.Uri.fromFile(picture) as O)
+            }
+        }
+        val owner = object : androidx.activity.result.ActivityResultRegistryOwner { override val activityResultRegistry = registry }
+        compose.setContent {
+            androidx.compose.runtime.CompositionLocalProvider(androidx.activity.compose.LocalActivityResultRegistryOwner provides owner) {
+                ParlorTheme { ChatScreen(state, ChatActions(back = {}, attach = { picked }, sendFile = { t, a -> sent += t to a }, openOriginal = { opened++ })) }
+            }
+        }
+        compose.onNodeWithText("See it in Messenger").performClick()
+        org.junit.Assert.assertEquals(1, opened)
+        compose.onNodeWithContentDescription("Add a photo or file").performClick()
+        compose.onNodeWithText("Photo, video or GIF").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Opens Messenger to finish sending").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Reply in Messenger").performTextInput("look!")
+        save("attach")
+        compose.onNodeWithContentDescription("Send").performClick()
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals(listOf("look!" to picked), sent)
+        compose.onNodeWithText("beach.png").assertDoesNotExist()
     }
     @Test fun welcome() = shoot("welcome") { SetupScreen(SetupState(true, true, false, enabled, false), SetupActions()) }
 

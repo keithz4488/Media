@@ -50,6 +50,12 @@ Hold a message to react. Other apps do not let anything outside them attach a re
 short reply, `👍 to “message”`. Textris shows those, and the ones iPhones and Google Messages send as text, as a
 badge on the message.
 
+## Pictures, GIFs and files
+
+The + button, or a GIF from the keyboard. If the other app's notification reply takes pictures, it goes out from
+here; otherwise that app opens with the file attached, and you press send there. A GIF someone sends you shows up
+when their app puts it in the notification, and offers to open that app when it does not.
+
 ## RCS groups
 
 Google Messages files RCS groups in the phone's store under a code instead of names. `data/RcsGroups.kt` names

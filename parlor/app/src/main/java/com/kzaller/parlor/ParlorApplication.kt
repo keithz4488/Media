@@ -4,6 +4,10 @@ import android.app.Application
 import android.database.ContentObserver
 import android.net.Uri
 import androidx.room.Room
+import coil.ImageLoader
+import coil.ImageLoaderFactory
+import coil.decode.ImageDecoderDecoder
+import com.kzaller.parlor.data.Attachments
 import com.kzaller.parlor.data.Contacts
 import com.kzaller.parlor.data.HistoryImport
 import com.kzaller.parlor.data.MessageStore
@@ -20,7 +24,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-class ParlorApplication : Application() {
+class ParlorApplication : Application(), ImageLoaderFactory {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val prefs by lazy { Prefs(this) }
     val store by lazy { MessageStore(Room.databaseBuilder(this, ParlorDatabase::class.java, "parlor.db").build()) }
@@ -29,7 +33,11 @@ class ParlorApplication : Application() {
     val notifications by lazy { NotificationInbox(this, store, sms, prefs, alerts) }
     val alerts by lazy { Alerts(this, store, prefs) }
     val history by lazy { HistoryImport(this, store, prefs) }
-    val sender by lazy { Sender(this, store, notifications) }
+    val sender by lazy { Sender(this, store, notifications, files) }
+    val files by lazy { Attachments(this) }
+
+    /** So GIFs move. */
+    override fun newImageLoader() = ImageLoader.Builder(this).components { add(ImageDecoderDecoder.Factory()) }.build()
 
     private var observing = false
     private var pendingSync: Job? = null
@@ -39,6 +47,7 @@ class ParlorApplication : Application() {
         // Makes its channels exist, so Android lets you switch them on.
         alerts
         startTexts()
+        scope.launch(Dispatchers.IO) { files.tidy() }
     }
 
     /** Safe to call again once permission arrives. */
@@ -70,6 +79,7 @@ class ParlorApplication : Application() {
     suspend fun forgetEverything() {
         store.clear()
         notifications.clear()
+        files.clear()
         prefs.lastSmsId = -1
         prefs.lastMmsId = -1
         startTexts()

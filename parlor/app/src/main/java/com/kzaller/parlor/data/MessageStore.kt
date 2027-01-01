@@ -95,8 +95,8 @@ class MessageStore(private val db: ParlorDatabase) {
     }
 
     /** Adds a message typed here, before we know whether it went out. */
-    suspend fun addOutgoing(conversationId: String, text: String, now: Long): Long = db.withTransaction {
-        val m = Message(conversationId = conversationId, text = text.trim(), at = now, fromMe = true, delivery = Delivery.SENDING)
+    suspend fun addOutgoing(conversationId: String, text: String, now: Long, attachment: String? = null): Long = db.withTransaction {
+        val m = Message(conversationId = conversationId, text = text.trim(), at = now, fromMe = true, delivery = Delivery.SENDING, attachment = attachment)
         val id = dao.insert(m)
         touch(m)
         dao.markRead(conversationId, now)

@@ -5,11 +5,14 @@ import android.app.PendingIntent
 import android.app.RemoteInput
 import android.content.res.Resources
 import android.graphics.drawable.Icon
+import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
+import com.kzaller.parlor.data.isStandIn
 import androidx.core.app.NotificationCompat
 import com.kzaller.parlor.data.Source
 
-data class ParsedMessage(val sender: String?, val text: String, val at: Long, val fromMe: Boolean, val image: Uri?)
+data class ParsedMessage(val sender: String?, val text: String, val at: Long, val fromMe: Boolean, val image: Uri?, val picture: Icon? = null)
 
 data class ParsedNotification(
     /** Stable for a given chat, so later notifications land in the same place. */
@@ -26,7 +29,12 @@ class ReplyHandle(
     val action: PendingIntent?,
     val inputs: Array<RemoteInput>,
     val open: PendingIntent?,
-)
+    /** The owning app's id for this chat. */
+    val chatId: String? = null,
+) {
+    /** Keys read "user|package|id|tag|uid". */
+    val packageName: String? get() = notificationKey.split('|').getOrNull(1)?.takeIf { '.' in it }
+}
 
 object NotificationParser {
     private val countSuffix = Regex("""\s*\(\d+ (new )?messages?\)$""", RegexOption.IGNORE_CASE)
@@ -67,8 +75,11 @@ object NotificationParser {
             val text = (n.extras.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: n.extras.getCharSequence(Notification.EXTRA_TEXT))
                 ?.toString()?.takeIf { it.isNotBlank() } ?: return null
             listOf(ParsedMessage(title, text, n.`when`.takeIf { it > 0 } ?: postTime, false, null))
-        }.filter { it.text != redacted }
+        }.filter { it.text != redacted }.toMutableList()
         if (messages.isEmpty()) return null
+        // A big picture belongs to the newest message.
+        val last = messages.last()
+        if (last.image == null && (style == null || isStandIn(last.text))) picture(n)?.let { messages[messages.lastIndex] = last.copy(picture = it) }
 
         // Texts are matched to the phone's own threads by name; elsewhere the app's own id is best.
         val chatKey = n.shortcutId?.takeIf { source != Source.TEXTS } ?: title
@@ -77,10 +88,15 @@ object NotificationParser {
         return ParsedNotification(chatKey, title, isGroup, avatar, messages)
     }
 
+    @Suppress("DEPRECATION")
+    private fun picture(n: Notification): Icon? =
+        (if (Build.VERSION.SDK_INT >= 31) n.extras.getParcelable<Icon>(Notification.EXTRA_PICTURE_ICON) else null)
+            ?: (n.extras.get(Notification.EXTRA_PICTURE) as? Bitmap)?.let(Icon::createWithBitmap)
+
     fun replyHandle(key: String, n: Notification): ReplyHandle {
         val actions = n.actions.orEmpty().toList() + Notification.WearableExtender(n).actions
         val repliable = actions.filter { a -> a.remoteInputs.orEmpty().any { it.allowFreeFormInput } && a.actionIntent != null }
         val action = repliable.firstOrNull { it.semanticAction == Notification.Action.SEMANTIC_ACTION_REPLY } ?: repliable.firstOrNull()
-        return ReplyHandle(key, action?.actionIntent, action?.remoteInputs ?: emptyArray(), n.contentIntent)
+        return ReplyHandle(key, action?.actionIntent, action?.remoteInputs ?: emptyArray(), n.contentIntent, n.shortcutId)
     }
 }

@@ -1,0 +1,4 @@
+<paths>
+    <files-path name="outbox" path="outbox/" />
+    <files-path name="images" path="images/" />
+</paths>

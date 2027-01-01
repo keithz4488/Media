@@ -3,6 +3,7 @@ package com.kzaller.parlor.notify
 import android.app.Notification
 import android.app.PendingIntent
 import android.app.RemoteInput
+import android.content.ClipDescription
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -53,7 +54,12 @@ class NotificationInbox(
         val fresh = mutableListOf<ParsedMessage>()
         for (m in parsed.messages) {
             val notifKey = digest(conversation.id, m.at.toString(), m.sender.orEmpty(), m.text)
-            if (dao.byNotifKey(notifKey) != null) continue
+            val known = dao.byNotifKey(notifKey)
+            if (known != null) {
+                // Apps often post the words first and add the picture once it has loaded.
+                if (known.attachment == null) keepImage(m, notifKey)?.let { dao.update(known.copy(attachment = it)) }
+                continue
+            }
             fresh += m
             store.ingest(
                 Message(
@@ -63,7 +69,7 @@ class NotificationInbox(
                     at = m.at,
                     fromMe = m.fromMe,
                     delivery = if (m.fromMe) Delivery.SENT else Delivery.RECEIVED,
-                    attachment = m.image?.let { copyImage(it, notifKey) },
+                    attachment = keepImage(m, notifKey),
                     notifKey = notifKey,
                 ),
             )
@@ -127,6 +133,14 @@ class NotificationInbox(
         }.onFailure { Log.w("Parlor", "Could not keep a chat picture", it) }
     }
 
+    private fun keepImage(m: ParsedMessage, name: String): String? = m.image?.let { copyImage(it, name) } ?: m.picture?.let { icon ->
+        runCatching {
+            val file = File(File(context.filesDir, "images").apply { mkdirs() }, name)
+            file.outputStream().use { icon.loadDrawable(context)!!.toBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
+            Uri.fromFile(file).toString()
+        }.getOrNull()
+    }
+
     /** Our access to the picture ends with the notification, so take a copy. */
     private fun copyImage(uri: Uri, name: String): String? = runCatching {
         val file = File(File(context.filesDir, "images").apply { mkdirs() }, name)
@@ -135,13 +149,18 @@ class NotificationInbox(
     }.getOrNull()
 
     /** Types [text] into the original app's own inline reply. Returns false if it is no longer possible. */
-    fun reply(conversationId: String, text: String): Boolean {
+    fun reply(conversationId: String, text: String, file: Uri? = null, type: String? = null): Boolean {
         val handle = _handles.value[conversationId] ?: return false
         val action = handle.action ?: return false
         val intent = Intent().addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
         val results = Bundle()
         handle.inputs.filter { it.allowFreeFormInput }.forEach { results.putCharSequence(it.resultKey, text) }
         RemoteInput.addResultsToIntent(handle.inputs, intent, results)
+        if (file != null && type != null) {
+            val input = handle.inputs.firstOrNull { i -> i.allowedDataTypes.orEmpty().any { ClipDescription.compareMimeTypes(type, it) } } ?: return false
+            action.creatorPackage?.let { context.grantUriPermission(it, file, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            RemoteInput.addDataResultToIntent(input, intent, mapOf(type to file))
+        }
         RemoteInput.setResultsSource(intent, RemoteInput.SOURCE_FREE_FORM_INPUT)
         return try {
             action.send(context, 0, intent)

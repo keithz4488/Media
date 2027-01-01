@@ -214,7 +214,8 @@ class MainActivity : ComponentActivity() {
                 state,
                 ChatActions(
                     back = if (sideBySide) null else ({ vm.open(null) }),
-                    send = { vm.send(id, it) }, retry = { vm.retry(it) },
+                    send = { vm.send(id, it) }, attach = vm::attach,
+                    sendFile = { text, file -> vm.sendFile(state.conversation, text, file)?.let { launch { startActivity(it) } } }, retry = { vm.retry(it) },
                     openOriginal = { openOriginal(state.conversation) },
                     seen = { vm.markRead(id) }, favorite = { vm.setPinned(id, it) }, loadOlder = vm::loadOlder,
                 ),
