@@ -23,6 +23,7 @@ class SmsSync(
 ) {
     private val dao = store.dao
     private val lock = Mutex()
+    private val groups = RcsGroups(store)
     private var namesChecked = false
 
     fun permitted() = context.checkSelfPermission(Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED
@@ -49,6 +50,7 @@ class SmsSync(
                     if (firstTime) dao.markSourceRead(Source.TEXTS, System.currentTimeMillis())
                     Triple(sms, mms, done)
                 }
+                groups.tidy()
                 prefs.lastSmsId = lastSms
                 prefs.lastMmsId = lastMms
                 complete
@@ -89,7 +91,7 @@ class SmsSync(
                 store.ingest(
                     Message(
                         conversationId = conversation.id,
-                        sender = if (!mine && address != null) contacts.lookup(address).name else null,
+                        sender = address?.takeIf { !mine && !isRcsGroup(it) }?.let { contacts.lookup(it).name },
                         text = c.getString(3).orEmpty(),
                         at = c.getLong(4),
                         fromMe = mine,
@@ -130,7 +132,7 @@ class SmsSync(
                 store.ingest(
                     Message(
                         conversationId = conversation.id,
-                        sender = from?.let { contacts.lookup(it).name },
+                        sender = from?.takeIf { !isRcsGroup(it) }?.let { contacts.lookup(it).name },
                         text = text,
                         at = at,
                         fromMe = mine,
@@ -175,6 +177,11 @@ class SmsSync(
         dao.byThread(threadId)?.let { return it }
         val people = recipients.value[threadId]?.takeIf { it.isNotEmpty() } ?: listOfNotNull(fallback)
         if (people.isEmpty()) return null
+        people.firstOrNull(::isRcsGroup)?.let { code ->
+            return Conversation(
+                id = "TEXTS:thread:$threadId", source = Source.TEXTS, title = UNNAMED_GROUP, isGroup = true, address = code, smsThreadId = threadId,
+            ).also { dao.insert(it) }
+        }
         val title = titleFor(people)
         val single = people.singleOrNull()
         val photo = single?.let { contacts.lookup(it).photo }
@@ -196,7 +203,7 @@ class SmsSync(
     /** Picks up renamed contacts and new photos. */
     private suspend fun refreshNames() {
         for (c in dao.smsConversations()) {
-            val address = c.address ?: continue
+            val address = c.address?.takeIf { !isRcsGroup(it) } ?: continue
             val contact = contacts.lookup(address)
             if (contact.name != c.title || contact.photo != c.avatar) {
                 dao.update(c.copy(title = contact.name, avatar = contact.photo ?: c.avatar))

@@ -243,13 +243,16 @@ private fun Toggle(title: String, body: String?, on: Boolean, source: Source?, o
     }
 }
 
+private const val FIRST_THEMES = 6
+
 @Composable
 private fun ThemePicker(current: GameTheme, onPick: (GameTheme) -> Unit) {
     val outer = LocalRoom.current
+    var all by rememberSaveable { mutableStateOf(current.ordinal >= FIRST_THEMES) }
     BoxWithConstraints(Modifier.padding(top = 6.dp).selectableGroup()) {
         val columns = if (maxWidth >= 440.dp) 3 else 2
         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            for (line in GameTheme.entries.chunked(columns)) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            for (line in GameTheme.entries.take(if (all) GameTheme.entries.size else FIRST_THEMES).chunked(columns)) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 for (t in line) Column(Modifier.weight(1f).selectable(t == current, role = Role.RadioButton) { onPick(t) }) {
                     // Each one drawn in its own style.
                     ParlorTheme(outer.dark, t) {
@@ -272,8 +275,12 @@ private fun ThemePicker(current: GameTheme, onPick: (GameTheme) -> Unit) {
                         }
                     }
                     Text(t.label, Modifier.padding(top = 6.dp, start = 2.dp), style = MaterialTheme.typography.labelLarge, color = if (t == current) outer.home.light else outer.ink)
+                    Text(t.year?.toString() ?: "The default", Modifier.padding(start = 2.dp), style = MaterialTheme.typography.bodySmall, color = outer.quiet)
                 }
                 repeat(columns - line.size) { Spacer(Modifier.weight(1f)) }
+            }
+            TextButton({ all = !all }, contentPadding = PaddingValues(vertical = 12.dp)) {
+                Text(if (all) "Show fewer themes" else "Show all ${GameTheme.entries.size} themes, up to ${GameTheme.entries.last().year}")
             }
         }
     }

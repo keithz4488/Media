@@ -18,6 +18,45 @@ class MessageStore(private val db: ParlorDatabase) {
         return c.copy(id = id)
     }
 
+    /**
+     * Folds [group], from the phone's store, into [seen], which notifications started. [seen] keeps its id, because
+     * replies and alerts already go by it.
+     */
+    suspend fun merge(group: Conversation, seen: Conversation): Conversation {
+        moveTwins(from = seen, to = group, keepKeys = true)
+        dao.moveMessages(group.id, seen.id)
+        val now = dao.conversation(group.id) ?: group
+        val joined = (if (now.lastAt > seen.lastAt) now else seen).copy(
+            id = seen.id, title = seen.title, isGroup = true, address = group.address, smsThreadId = group.smsThreadId,
+            avatar = seen.avatar ?: group.avatar, readAt = maxOf(seen.readAt, now.readAt), pinned = seen.pinned || now.pinned,
+            archived = seen.archived && now.archived,
+        )
+        dao.deleteConversation(group.id)
+        dao.update(joined)
+        moved.tryEmit(group.id to seen.id)
+        return joined
+    }
+
+    /** Drops messages in [from] that [to] also has, keeping the sender's name, which only notifications know. */
+    suspend fun moveTwins(from: Conversation, to: Conversation, keepKeys: Boolean) {
+        for (m in dao.onlyNotified(from.id)) {
+            val twin = dao.claimForNotif(to.id, m.fromMe, m.text, m.at, m.at - MATCH_WINDOW_MS, m.at + MATCH_WINDOW_MS) ?: continue
+            if (twin.providerKey == null) continue
+            dao.deleteMessage(m.id)
+            dao.update(twin.copy(sender = twin.sender ?: m.sender, attachment = twin.attachment ?: m.attachment, notifKey = if (keepKeys) m.notifKey else null))
+        }
+        for (c in listOf(from, to)) refreshLast(c.id)
+    }
+
+    private suspend fun refreshLast(id: String) {
+        val c = dao.conversation(id) ?: return
+        val m = dao.latest(id)
+        dao.update(
+            if (m == null) c.copy(lastText = "", lastSender = null, lastFromMe = false, lastAt = 0)
+            else c.copy(lastText = m.text.ifEmpty { "Photo" }, lastSender = m.sender, lastFromMe = m.fromMe, lastAt = m.at),
+        )
+    }
+
     suspend fun <T> transaction(block: suspend () -> T): T = db.withTransaction { block() }
 
     /**

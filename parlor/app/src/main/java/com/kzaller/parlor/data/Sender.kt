@@ -24,7 +24,7 @@ enum class Route { SMS, APP_REPLY, NONE }
  */
 fun routeFor(c: Conversation, handle: ReplyHandle?, smsAllowed: Boolean, newestIsRcs: Boolean): Route {
     val canReply = handle?.action != null
-    val canSms = c.source == Source.TEXTS && !c.isGroup && c.address != null && smsAllowed
+    val canSms = c.source == Source.TEXTS && !c.isGroup && c.address != null && !isRcsGroup(c.address) && smsAllowed
     return when {
         canSms && !(newestIsRcs && canReply) -> Route.SMS
         canReply -> Route.APP_REPLY

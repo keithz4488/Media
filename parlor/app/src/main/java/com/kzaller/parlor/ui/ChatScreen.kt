@@ -1,8 +1,29 @@
 package com.kzaller.parlor.ui
 
 import android.util.Patterns
+import android.view.ContextThemeWrapper
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.emoji2.emojipicker.EmojiPickerView
+import com.kzaller.parlor.data.Reaction
+import com.kzaller.parlor.data.Reactions
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -93,13 +114,17 @@ private const val GROUP_GAP_MS = 5 * 60_000L
 @Composable
 fun ChatScreen(state: ChatState, actions: ChatActions) {
     val c = state.conversation
-    val messages = state.messages
+    val folded = remember(state.messages) { Reactions.fold(state.messages) }
+    val messages = folded.messages
+    var pickFor by remember { mutableStateOf<Message?>(null) }
+    val react = { m: Message, emoji: String -> actions.send(Reactions.write(emoji, m, if (state.route == Route.SMS) 140 else 60)) }
     val haze = remember { HazeState() }
     val list = rememberLazyListState()
     val density = LocalDensity.current
     var bottomPx by remember { mutableIntStateOf(0) }
 
-    val newest = messages.firstOrNull()
+    // Of everything, so that a reaction still counts as seen.
+    val newest = state.messages.firstOrNull()
     LaunchedEffect(newest?.id) {
         if (newest == null) return@LaunchedEffect
         actions.seen()
@@ -107,7 +132,7 @@ fun ChatScreen(state: ChatState, actions: ChatActions) {
         if (newest.fromMe || list.firstVisibleItemIndex <= 2) list.animateScrollToItem(0)
     }
     val nearTop by remember { derivedStateOf { (list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= list.layoutInfo.totalItemsCount - 10 } }
-    LaunchedEffect(nearTop, messages.size) { if (nearTop) actions.loadOlder() }
+    LaunchedEffect(nearTop, state.messages.size) { if (nearTop) actions.loadOlder() }
 
     Banded(
         LocalRoom.current.band(c.source),
@@ -143,6 +168,9 @@ fun ChatScreen(state: ChatState, actions: ChatActions) {
                         m, c.source, c.isGroup,
                         joinsOlder = !newDay && together(older, m),
                         joinsNewer = newer != null && sameDay(m.at, newer.at) && together(m, newer),
+                        reactions = folded.reactions[m.id].orEmpty(),
+                        onReact = if (state.route == Route.NONE) null else ({ react(m, it) }),
+                        onMore = { pickFor = m },
                         onRetry = { actions.retry(m.id) },
                     )
                 }
@@ -158,14 +186,18 @@ fun ChatScreen(state: ChatState, actions: ChatActions) {
             else Composer(c.id, c.source, state.route, actions.send)
         }
     }
+    pickFor?.let { m -> EmojiSheet({ pickFor = null }) { react(m, it); pickFor = null } }
 }
 
 fun appName(source: Source) = if (source == Source.TEXTS) "your texting app" else source.label
 
 private fun together(a: Message, b: Message) = a.fromMe == b.fromMe && a.sender == b.sender && b.at - a.at < GROUP_GAP_MS
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Bubble(m: Message, source: Source, group: Boolean, joinsOlder: Boolean, joinsNewer: Boolean, onRetry: () -> Unit) {
+private fun Bubble(m: Message, source: Source, group: Boolean, joinsOlder: Boolean, joinsNewer: Boolean, reactions: List<Reaction>, onReact: ((String) -> Unit)?, onMore: () -> Unit, onRetry: () -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    var selecting by remember { mutableStateOf(false) }
     val room = LocalRoom.current
     val lamp = room.lamp(source)
     val above = if (joinsOlder) 1 else 3
@@ -178,20 +210,34 @@ private fun Bubble(m: Message, source: Source, group: Boolean, joinsOlder: Boole
         if (group && !m.fromMe && !joinsOlder && m.sender != null) {
             Text(m.sender, Modifier.padding(start = 14.dp, bottom = 4.dp), style = MaterialTheme.typography.labelMedium, color = lamp.light)
         }
+        Box(Modifier.padding(start = if (m.fromMe) 52.dp else 0.dp, end = if (m.fromMe) 0.dp else 52.dp, bottom = if (reactions.isEmpty()) 0.dp else 20.dp)) {
         Column(
-            Modifier.padding(start = if (m.fromMe) 52.dp else 0.dp, end = if (m.fromMe) 0.dp else 52.dp).widthIn(max = 440.dp)
-                .clip(shape).background(if (m.fromMe) lamp.bubble else room.raised),
+            Modifier.widthIn(max = 440.dp).clip(shape).background(if (m.fromMe) lamp.bubble else room.raised)
+                .then(if (selecting) Modifier else Modifier.combinedClickable(remember { MutableInteractionSource() }, null, onLongClickLabel = "React or copy", onLongClick = { menu = true }) {}),
         ) {
             if (m.attachment != null) AsyncImage(
                 m.attachment, if (m.fromMe) "Photo you sent" else "Photo from ${m.sender ?: "them"}",
                 Modifier.widthIn(min = 160.dp, max = 300.dp).heightIn(min = 120.dp, max = 340.dp), contentScale = ContentScale.Crop,
             )
-            if (m.text.isNotEmpty()) SelectionContainer {
-                Text(
-                    remember(m.text) { linked(m.text) }, Modifier.padding(horizontal = 15.dp, vertical = 10.dp),
-                    style = MaterialTheme.typography.bodyLarge, color = if (m.fromMe) lamp.onBubble else room.ink,
-                )
+            if (m.text.isNotEmpty()) {
+                val words = @Composable {
+                    Text(
+                        remember(m.text) { linked(m.text) }, Modifier.padding(horizontal = 15.dp, vertical = 10.dp),
+                        style = MaterialTheme.typography.bodyLarge, color = if (m.fromMe) lamp.onBubble else room.ink,
+                    )
+                }
+                if (selecting) SelectionContainer { words() } else words()
             }
+        }
+        if (reactions.isNotEmpty()) Row(
+            Modifier.align(if (m.fromMe) Alignment.BottomStart else Alignment.BottomEnd).offset(x = if (m.fromMe) 8.dp else (-8).dp, y = 20.dp)
+                .background(room.ground, CircleShape).padding(2.dp).background(room.raised, CircleShape).border(1.dp, room.line, CircleShape).padding(horizontal = 8.dp, vertical = 3.dp)
+                .clearAndSetSemantics { contentDescription = reactions.joinToString { "${if (it.mine) "You" else it.who ?: "They"} reacted ${it.emoji}" } },
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            for ((emoji, n) in reactions.groupingBy { it.emoji }.eachCount()) Text(if (n > 1) "$emoji $n" else emoji, style = MaterialTheme.typography.bodyMedium, color = room.ink)
+        }
+        MessageMenu(menu, { menu = false }, m, reactions.firstOrNull { it.mine }?.emoji, source, onReact, onMore, onSelect = { selecting = true })
         }
         if (m.delivery == Delivery.FAILED) {
             Text(
@@ -205,6 +251,54 @@ private fun Bubble(m: Message, source: Source, group: Boolean, joinsOlder: Boole
                 Modifier.padding(start = 14.dp, end = 14.dp, top = 4.dp), style = MaterialTheme.typography.bodySmall, color = room.quiet,
             )
         }
+    }
+}
+
+/** What holding a message offers. [onReact] is null while this chat cannot be answered. */
+@Composable
+private fun MessageMenu(
+    open: Boolean, close: () -> Unit, m: Message, mine: String?, source: Source, onReact: ((String) -> Unit)?, onMore: () -> Unit, onSelect: () -> Unit,
+) {
+    val room = LocalRoom.current
+    val clipboard = LocalClipboardManager.current
+    DropdownMenu(open, close, shape = gameShape(3, 4.dp), containerColor = room.ground, border = BorderStroke(1.dp, room.line)) {
+        if (onReact != null) {
+            Row(Modifier.padding(horizontal = 8.dp)) {
+                for (emoji in Reactions.quick) Box(
+                    Modifier.size(44.dp).clip(CircleShape).background(if (emoji == mine) room.lamp(source).bubble else Color.Transparent)
+                        .clickable(onClickLabel = "React", role = Role.Button) { close(); if (emoji != mine) onReact(emoji) },
+                    contentAlignment = Alignment.Center,
+                ) { Text(emoji, fontSize = 24.sp) }
+                IconButton({ close(); onMore() }, Modifier.size(44.dp)) { Icon(Icons.Rounded.Add, "More emoji") }
+            }
+            Text(
+                "${appName(source).replaceFirstChar(Char::uppercase)} gets it as a short reply.",
+                Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall, color = room.quiet,
+            )
+        } else Text(
+            "You can react once this chat can be answered here.",
+            Modifier.padding(horizontal = 16.dp, vertical = 8.dp).widthIn(max = 260.dp), style = MaterialTheme.typography.bodySmall, color = room.quiet,
+        )
+        if (m.text.isNotEmpty()) {
+            DropdownMenuItem({ Text("Copy") }, { clipboard.setText(AnnotatedString(m.text)); close() })
+            DropdownMenuItem({ Text("Select part of it") }, { onSelect(); close() })
+        }
+    }
+}
+
+/** Every emoji, in AndroidX's own picker. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun EmojiSheet(onClose: () -> Unit, onPick: (String) -> Unit) {
+    val dark = LocalRoom.current.dark
+    ModalBottomSheet(onClose, containerColor = LocalRoom.current.raised) {
+        AndroidView(
+            { context ->
+                EmojiPickerView(ContextThemeWrapper(context, if (dark) android.R.style.Theme_Material else android.R.style.Theme_Material_Light))
+                    .apply { setOnEmojiPickedListener { onPick(it.emoji) } }
+            },
+            Modifier.fillMaxWidth().height(380.dp),
+        )
     }
 }
 

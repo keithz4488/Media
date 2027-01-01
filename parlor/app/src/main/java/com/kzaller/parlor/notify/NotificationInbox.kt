@@ -16,6 +16,7 @@ import com.kzaller.parlor.data.Delivery
 import com.kzaller.parlor.data.Message
 import com.kzaller.parlor.data.MessageStore
 import com.kzaller.parlor.data.Prefs
+import com.kzaller.parlor.data.RcsGroups
 import com.kzaller.parlor.data.SmsSync
 import com.kzaller.parlor.data.Source
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -33,6 +34,7 @@ class NotificationInbox(
     private val alerts: Alerts,
 ) {
     private val dao = store.dao
+    private val groups = RcsGroups(store)
 
     /** Android will not let these be saved, so after a restart they refill from what is still showing. */
     private val _handles = MutableStateFlow<Map<String, ReplyHandle>>(emptyMap())
@@ -84,6 +86,10 @@ class NotificationInbox(
         if (source == Source.TEXTS) {
             val sameName = dao.byTitle(source, p.title)
             val last = p.messages.last()
+            if (p.isGroup) groups.holding(last.text, last.fromMe, last.at)?.let { group ->
+                sameName.singleOrNull { it.smsThreadId == null && it.isGroup }?.let { return store.merge(group, it) }
+                return if (group.title == p.title) group else group.copy(title = p.title).also { dao.update(it) }
+            }
             // Two threads can share a name; pick the one that already holds this very message.
             sameName.firstOrNull { c ->
                 val w = MessageStore.MATCH_WINDOW_MS

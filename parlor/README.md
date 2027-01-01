@@ -41,8 +41,19 @@ Photos in exports show as `[Photo]`. Importing a file twice adds nothing twice.
 
 ## Themes
 
-Vapor Arcade (the default), Falling Blocks, Dot Muncher, Space Raid, Pocket Handheld, Hero Quest. Each is
-one `Look` in `ui/Themes.kt`. Dot Muncher and Space Raid are always dark.
+Twenty-two, from a 1972 paddle game to a 2022 open world; Vapor Arcade is the default. Each is one `Look` in
+`ui/Themes.kt` or `ui/MoreThemes.kt`, with its backdrop in `ui/Scenes.kt`. A few are always dark.
+
+## Reactions
+
+Hold a message to react. Other apps do not let anything outside them attach a real reaction, so it goes out as a
+short reply, `👍 to “message”`. Textris shows those, and the ones iPhones and Google Messages send as text, as a
+badge on the message.
+
+## RCS groups
+
+Google Messages files RCS groups in the phone's store under a code instead of names. `data/RcsGroups.kt` names
+them from notifications. Until one arrives, a group shows who wrote in it, or just "Group chat".
 
 ## Installing
 
@@ -60,7 +71,7 @@ Settings > Apps > Textris > three dots > **Allow restricted settings**, then try
 - [Coil](https://github.com/coil-kt/coil), image loading (Apache 2.0)
 - [Retro Grid](https://magicui.design/docs/components/retro-grid) from Magic UI, redrawn for Compose (MIT)
 - [Pixelarticons](https://github.com/halfmage/pixelarticons) by Gerrit Halfmann, the sprites (MIT)
-- [Tabler Icons](https://github.com/tabler/tabler-icons) by Paweł Kuna, the bubble in the app icon (MIT)
-- [Instrument Sans](https://github.com/Instrument/instrument-sans), Audiowide, Pixelify Sans, Press Start 2P, VT323, Silkscreen and Jersey 10, from [Google Fonts](https://github.com/google/fonts) (OFL, see `licenses/`)
+- [Tabler Icons](https://github.com/tabler/tabler-icons) by Paweł Kuna, the bubble in the app icon and the theme pictures (MIT)
+- [Instrument Sans](https://github.com/Instrument/instrument-sans), Audiowide, Pixelify Sans, Press Start 2P, VT323, Silkscreen, Jersey 10, Bangers, Bungee, Chakra Petch, Lilita One, Luckiest Guy (Apache), Marcellus SC, Metal Mania, Michroma, Quantico, Racing Sans One, Sniglet and Zen Dots, from [Google Fonts](https://github.com/google/fonts) (OFL, see `licenses/`)
 - [msgvault](https://github.com/kenn-io/msgvault) and [discord-data](https://pypi.org/project/discord-data/), for what the export files look like
 - [Simple Icons](https://simpleicons.org) for the app marks (CC0) and [Material icons](https://github.com/google/material-design-icons) (Apache 2.0)

@@ -1,19 +1,7 @@
 package com.kzaller.parlor
 
 import android.app.Application
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.requiredSize
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.colorResource
-import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.width
@@ -27,7 +15,10 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.RoborazziOptions
@@ -148,14 +139,43 @@ class ScreenshotTest {
     @Test fun chatNoReply() = shoot("chat-noreply") { ChatScreen(chat(Source.DISCORD, Route.NONE), ChatActions(back = {})) }
     @Config(qualifiers = "w800dp-h890dp-xhdpi")
     @Test fun welcomeUnfolded() = shoot("welcome-unfolded", dark = false) { SetupScreen(SetupState(true, false, false, enabled, false), SetupActions()) }
-    /** The launcher shows the middle 72 of the icon's 108, cut to its own shape. */
-    @Config(qualifiers = "w360dp-h200dp-xhdpi")
-    @Test fun launcherIcon() = shoot("icon") {
-        Row(Modifier.background(Color(0xFF16357A)).padding(16.dp), horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
-            for (size in listOf(160, 56, 36)) Box(Modifier.size(size.dp).clip(RoundedCornerShape(30)).background(colorResource(R.color.icon)), contentAlignment = Alignment.Center) {
-                Image(painterResource(R.drawable.ic_launcher_fg), null, Modifier.requiredSize((size * 1.5f).dp))
-            }
+    @Test fun everyNewTheme() {
+        var theme by mutableStateOf(GameTheme.PADDLE)
+        var dark by mutableStateOf(false)
+        compose.setContent { androidx.compose.runtime.key(theme, dark) { ParlorTheme(dark, theme) { Inbox() } } }
+        for (t in GameTheme.entries) for (d in listOf(false, true)) {
+            theme = t; dark = d
+            compose.waitForIdle()
+            save("all-${t.ordinal + 10}-${if (d) "dark" else "light"}")
         }
+    }
+    @Config(qualifiers = "w400dp-h3300dp-xhdpi")
+    @Test fun allThemes() {
+        compose.setContent { ParlorTheme(false) { SetupScreen(SetupState(false, true, true, enabled, false), SetupActions()) } }
+        compose.onNodeWithText("Show all 22 themes", substring = true).performClick()
+        compose.waitForIdle()
+        save("all-themes")
+    }
+    @OptIn(ExperimentalRoborazziApi::class)
+    @Test fun holdingAMessageReacts() {
+        val sent = mutableListOf<String>()
+        val base = chat(Source.MESSENGER, Route.APP_REPLY)
+        var state by mutableStateOf(base)
+        compose.setContent { ParlorTheme { ChatScreen(state, ChatActions(back = {}, send = { sent += it })) } }
+        compose.onNodeWithText("ok crisis over").performTouchInput { longClick() }
+        compose.waitForIdle()
+        compose.onAllNodes(isRoot())[1].captureRoboImage("build/screens/react-menu.png", roborazziOptions = RoborazziOptions(taskType = RoborazziTaskType.Record))
+        compose.onNodeWithText("\u2764\uFE0F").performClick()
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals(listOf("\u2764\uFE0F to \u201Cok crisis over\u201D"), sent)
+        state = base.copy(messages = listOf(
+            Message(21, "x", "Priya Raman", "Laughed at \u201CCheck under the seat too\u201D", ago(0), false),
+            Message(20, "x", null, sent.single(), ago(0), true, Delivery.SENT),
+        ) + base.messages)
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("You reacted \u2764\uFE0F").assertIsDisplayed()
+        compose.onNodeWithText(sent.single()).assertDoesNotExist()
+        save("reactions")
     }
     @Test fun welcome() = shoot("welcome") { SetupScreen(SetupState(true, true, false, enabled, false), SetupActions()) }
 

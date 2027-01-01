@@ -140,20 +140,20 @@ private val Quest = Look(
         dark = true, ground = Color(0xFF0E1440), raised = Color(0xFF212C7A), line = Color(0xFF4655B8),
         ink = Color.White, quiet = Color(0xFFB6C0F2), danger = Color(0xFFFF9C8F),
         home = same(0xFFFFD34D, 0xFF2B1C00),
-        lamps = lamps(same(0xFF6BE58A, 0xFF05290F), lamp(0xFF8CC4FF, 0xFF2F7BEA, 0xFFFFFFFF), lamp(0xFFC9B2FF, 0xFF7A55E0, 0xFFFFFFFF), lamp(0xFFFF9FB4, 0xFFC23A5E, 0xFFFFFFFF)),
+        lamps = lamps(same(0xFF6BE58A, 0xFF05290F), lamp(0xFF8CC4FF, 0xFF2A70DA, 0xFFFFFFFF), lamp(0xFFC9B2FF, 0xFF7A55E0, 0xFFFFFFFF), lamp(0xFFFF9FB4, 0xFFC23A5E, 0xFFFFFFFF)),
         bandFor = window,
     ),
     Room(
         dark = false, ground = Color(0xFFFFF8E3), raised = Color(0xFFF3E4BC), line = Color(0xFFDCC48C),
         ink = Color(0xFF38230F), quiet = Color(0xFF6E5433), danger = Color(0xFFA32A1C),
         home = lamp(0xFF7D5200, 0xFFFFD34D, 0xFF2B1C00),
-        lamps = lamps(lamp(0xFF1C6E34, 0xFF6BE58A, 0xFF05290F), lamp(0xFF1D5CBC, 0xFF2F7BEA, 0xFFFFFFFF), lamp(0xFF5D38C4, 0xFF7A55E0, 0xFFFFFFFF), lamp(0xFFA02648, 0xFFC23A5E, 0xFFFFFFFF)),
+        lamps = lamps(lamp(0xFF1C6E34, 0xFF6BE58A, 0xFF05290F), lamp(0xFF1D5CBC, 0xFF2A70DA, 0xFFFFFFFF), lamp(0xFF5D38C4, 0xFF7A55E0, 0xFFFFFFFF), lamp(0xFFA02648, 0xFFC23A5E, 0xFFFFFFFF)),
         bandFor = window,
     ),
     R.font.jersey_10, 1.25f, Corners.PIXEL,
-    pieces = colors(0xFF2F7BEA, 0xFFFFD34D, 0xFF6BE58A, 0xFF7A55E0, 0xFFC23A5E, 0xFFFF9C5A),
+    pieces = colors(0xFF2A70DA, 0xFFFFD34D, 0xFF6BE58A, 0xFF7A55E0, 0xFFC23A5E, 0xFFFF9C5A),
     sprite = R.drawable.sprite_sword, cleared = "Quest complete! All read",
 )
 
-private val looks = listOf(Vapor, Blocks, Maze, Raid, Handheld, Quest).associateBy { it.theme }
+private val looks = (listOf(Vapor, Blocks, Maze, Raid, Handheld, Quest) + moreLooks).associateBy { it.theme }
 val GameTheme.look: Look get() = looks.getValue(this)

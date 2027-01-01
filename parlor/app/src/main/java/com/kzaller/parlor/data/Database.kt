@@ -19,7 +19,7 @@ data class Conversation(
     val source: Source,
     val title: String,
     val isGroup: Boolean = false,
-    /** Phone number, for one-to-one texts only. */
+    /** Phone number, for one-to-one texts only. An RCS group has its code here instead; see [isRcsGroup]. */
     val address: String? = null,
     val smsThreadId: Long? = null,
     /** A content:// or file:// picture. */
@@ -65,6 +65,9 @@ data class InboxRow(
     @ColumnInfo(name = "unread") val unread: Int,
 )
 
+/** One message found both in an RCS group from the phone's store and in a chat known from notifications. */
+data class SameMessage(val groupChat: String, val groupMessage: Long, val seenChat: String, val seenMessage: Long)
+
 private const val ROW = """SELECT c.*, (SELECT COUNT(*) FROM messages m
     WHERE m.conversationId = c.id AND m.fromMe = 0 AND m.at > c.readAt) AS unread
     FROM conversations c """
@@ -109,6 +112,37 @@ interface ParlorDao {
 
     @Query("UPDATE messages SET conversationId = :to WHERE conversationId = :from")
     suspend fun moveMessages(from: String, to: String)
+
+    /** CROSS JOIN keeps SQLite starting from the few notified messages rather than the whole history. */
+    @Query(
+        """SELECT p.conversationId AS groupChat, p.id AS groupMessage, n.conversationId AS seenChat, n.id AS seenMessage
+        FROM conversations s CROSS JOIN messages n ON n.conversationId = s.id CROSS JOIN conversations g CROSS JOIN messages p ON p.conversationId = g.id
+        WHERE s.source = 'TEXTS' AND s.isGroup = 1 AND n.notifKey IS NOT NULL AND n.providerKey IS NULL AND n.text != ''
+        AND g.id IN (:groups) AND s.id NOT IN (:groups) AND p.at BETWEEN n.at - :window AND n.at + :window
+        AND p.providerKey IS NOT NULL AND p.fromMe = n.fromMe AND p.text = n.text""",
+    )
+    suspend fun sameMessages(groups: List<String>, window: Long): List<SameMessage>
+
+    @Query(
+        """SELECT EXISTS (SELECT 1 FROM messages WHERE conversationId = :id AND providerKey IS NOT NULL
+        AND fromMe = :fromMe AND text = :text AND at BETWEEN :from AND :to)""",
+    )
+    suspend fun holds(id: String, text: String, fromMe: Boolean, from: Long, to: Long): Boolean
+
+    @Query("SELECT * FROM messages WHERE conversationId = :id AND notifKey IS NOT NULL AND providerKey IS NULL ORDER BY at")
+    suspend fun onlyNotified(id: String): List<Message>
+
+    @Query("SELECT * FROM messages WHERE conversationId = :id ORDER BY at DESC, id DESC LIMIT 1")
+    suspend fun latest(id: String): Message?
+
+    @Query("SELECT sender FROM messages WHERE conversationId = :id AND fromMe = 0 AND sender IS NOT NULL GROUP BY sender ORDER BY COUNT(*) DESC LIMIT 4")
+    suspend fun senders(id: String): List<String>
+
+    @Query("UPDATE messages SET sender = NULL WHERE conversationId = :id AND sender = :name")
+    suspend fun forgetSender(id: String, name: String)
+
+    @Query("DELETE FROM conversations WHERE id = :id")
+    suspend fun deleteConversation(id: String)
 
     @Query("SELECT MIN(m.at) FROM messages m JOIN conversations c ON c.id = m.conversationId WHERE c.id = :id AND m.fromMe = 0 AND m.at > c.readAt")
     suspend fun oldestUnread(id: String): Long?

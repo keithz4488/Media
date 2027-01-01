@@ -52,6 +52,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kzaller.parlor.data.Conversation
 import com.kzaller.parlor.data.Source
+import com.kzaller.parlor.data.isRcsGroup
 import com.kzaller.parlor.notify.Alerts
 import com.kzaller.parlor.notify.ParlorListenerService
 import com.kzaller.parlor.ui.ChatActions
@@ -258,7 +259,7 @@ class MainActivity : ComponentActivity() {
             if (runCatching { direct.send(this, 0, null, null, null, null, options) }.isSuccess) return
         }
         launch {
-            if (c.source == Source.TEXTS && c.address != null) {
+            if (c.source == Source.TEXTS && c.address != null && !isRcsGroup(c.address)) {
                 startActivity(Intent(Intent.ACTION_SENDTO, Uri.fromParts("smsto", c.address, null)))
             } else {
                 val packages = c.source.packages.toList().let {

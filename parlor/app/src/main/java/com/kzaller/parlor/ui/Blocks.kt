@@ -230,6 +230,7 @@ fun BandArt(band: Band, modifier: Modifier, sunAt: Float = 0.59f) {
                     drawRect(Color.White.copy(alpha = 0.35f), Offset(rnd.nextFloat() * size.width, rnd.nextFloat() * size.height), Size(s, s))
                 }
             }
+            else -> scene(look.theme, band, sunAt, sprite)
         }
     }
 }
