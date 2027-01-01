@@ -1,0 +1,129 @@
+package com.kzaller.parlor
+
+import android.app.Application
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.kzaller.parlor.data.Conversation
+import com.kzaller.parlor.data.Message
+import com.kzaller.parlor.data.MessageStore
+import com.kzaller.parlor.data.ParlorDatabase
+import com.kzaller.parlor.data.Reactions
+import com.kzaller.parlor.data.Replies
+import com.kzaller.parlor.data.Reply
+import com.kzaller.parlor.data.Source
+import com.kzaller.parlor.data.name
+import com.kzaller.parlor.ui.discord
+import com.kzaller.parlor.ui.justEmoji
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class)
+class ParityTest {
+    private val context: Context = ApplicationProvider.getApplicationContext()
+    private fun memory() = Room.inMemoryDatabaseBuilder(context, ParlorDatabase::class.java).allowMainThreadQueries().build()
+
+    @Test fun `an update keeps every chat and message`() = runBlocking {
+        // Exactly what the first version of the app created.
+        val file = context.getDatabasePath("old.db").apply { parentFile!!.mkdirs() }
+        SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
+            db.execSQL("CREATE TABLE conversations (id TEXT NOT NULL, source TEXT NOT NULL, title TEXT NOT NULL, isGroup INTEGER NOT NULL, address TEXT, smsThreadId INTEGER, avatar TEXT, lastText TEXT NOT NULL, lastSender TEXT, lastFromMe INTEGER NOT NULL, lastAt INTEGER NOT NULL, readAt INTEGER NOT NULL, pinned INTEGER NOT NULL, archived INTEGER NOT NULL, PRIMARY KEY(id))")
+            db.execSQL("CREATE INDEX index_conversations_smsThreadId ON conversations (smsThreadId)")
+            db.execSQL("CREATE INDEX index_conversations_lastAt ON conversations (lastAt)")
+            db.execSQL("CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, conversationId TEXT NOT NULL, sender TEXT, text TEXT NOT NULL, at INTEGER NOT NULL, fromMe INTEGER NOT NULL, delivery TEXT NOT NULL, attachment TEXT, providerKey TEXT, notifKey TEXT)")
+            db.execSQL("CREATE INDEX index_messages_conversationId_at ON messages (conversationId, at)")
+            db.execSQL("CREATE UNIQUE INDEX index_messages_providerKey ON messages (providerKey)")
+            db.execSQL("CREATE UNIQUE INDEX index_messages_notifKey ON messages (notifKey)")
+            db.execSQL("INSERT INTO conversations VALUES ('a','TEXTS','Ana',0,NULL,NULL,NULL,'hi',NULL,0,5,0,1,0)")
+            db.execSQL("INSERT INTO messages VALUES (1,'a','Ana','hi',5,0,'RECEIVED',NULL,'sms:1',NULL)")
+            db.version = 1
+        }
+        val db = Room.databaseBuilder(context, ParlorDatabase::class.java, "old.db").addMigrations(ParlorDatabase.TO_2).allowMainThreadQueries().build()
+        val row = db.dao().inbox().first().single()
+        assertEquals("Ana", row.conversation.name); assertTrue(row.conversation.pinned); assertEquals(1, row.unread)
+        assertEquals("hi", db.dao().watchMessages("a", 10).first().single().text)
+        db.close()
+    }
+
+    @Test fun `a deleted message stays deleted, and its words go`() = runBlocking {
+        val db = memory(); val store = MessageStore(db); val dao = store.dao
+        dao.insert(Conversation("a", Source.TEXTS, "Ana"))
+        store.ingest(Message(conversationId = "a", text = "first", at = 1_000, providerKey = "sms:1"))
+        val second = Message(conversationId = "a", text = "second", at = 2_000, providerKey = "sms:2")
+        store.ingest(second)
+        store.delete(dao.latest("a")!!.id)
+        assertEquals("first", dao.conversation("a")!!.lastText)
+        assertEquals("", dao.byProviderKey("sms:2")!!.text)
+        assertFalse(store.ingest(second))
+        assertEquals(listOf("first"), dao.watchMessages("a", 9).first().map { it.text })
+        assertEquals(1, dao.inbox().first().single().unread)
+        // Just arrived by notification: its copy from the phone's store must not bring it back.
+        val now = System.currentTimeMillis()
+        store.ingest(Message(conversationId = "a", text = "third", at = now, notifKey = "n"))
+        store.delete(dao.latest("a")!!.id)
+        store.ingest(Message(conversationId = "a", text = "third", at = now + 500, providerKey = "sms:3"))
+        assertEquals(listOf("first"), dao.watchMessages("a", 9).first().map { it.text })
+        store.deleteChat("a")
+        assertTrue(dao.inbox().first().isEmpty())
+        store.ingest(Message(conversationId = "a", text = "hello again", at = now + 900, providerKey = "sms:4"))
+        assertEquals("hello again", dao.inbox().first().single().conversation.lastText)
+        db.close()
+    }
+
+    @Test fun `unread, nickname, search inside a chat`() = runBlocking {
+        val db = memory(); val store = MessageStore(db); val dao = store.dao
+        dao.insert(Conversation("a", Source.TEXTS, "Ana"))
+        store.ingest(Message(conversationId = "a", text = "100% sure", at = 1_000, providerKey = "sms:1"))
+        store.ingest(Message(conversationId = "a", text = "1000 things", at = 2_000, providerKey = "sms:2"))
+        dao.markRead("a", 3_000)
+        assertEquals(0, dao.inbox().first().single().unread)
+        dao.markUnread("a")
+        assertEquals(1, dao.inbox().first().single().unread)
+        assertEquals(listOf("100% sure"), dao.find("a", MessageStore.likePattern("100%")).map { it.text })
+        dao.setNickname("a", "Annie")
+        assertEquals("Annie", dao.search(MessageStore.likePattern("anni")).first().single().conversation.name)
+        db.close()
+    }
+
+    @Test fun `a reply carries what it answers, and finds it again`() {
+        val asked = Message(1, "a", "Ana", "dinner\nat 7?", 1)
+        val sent = Replies.write(" yes! ", asked)
+        assertEquals("> dinner at 7?\nyes!", sent)
+        val answer = Message(2, "a", null, sent, 2, true)
+        assertEquals(1L, Replies.target(Replies.read(sent)!!, listOf(answer, asked), 0)!!.id)
+        // Answering or reacting to an answer uses its own words.
+        assertEquals(Reply("yes!", "great"), Replies.read(Replies.write("great", answer)))
+        val heart = Message(3, "a", "Ana", Reactions.write("\u2764\uFE0F", answer, 60), 3)
+        assertEquals(setOf(2L), Reactions.fold(listOf(heart, answer, asked)).reactions.keys)
+        val long = Message(4, "a", "Ana", "word ".repeat(60), 1)
+        assertEquals(4L, Replies.target(Replies.read(Replies.write("ok", long))!!, listOf(answer, long), 0)!!.id)
+        for (s in listOf("> only a quote", "5 > 3", ">not one\nx")) assertNull(s, Replies.read(s))
+    }
+
+    @Test fun `discord words`() {
+        var shown = false
+        val t = discord("**hi** ||secret|| `a*b*c` <:pog:12345> 2*3*4 snake_case_name https://x.com/a_b_c", Color.White) { shown = true }
+        assertEquals("hi secret a*b*c :pog: 2*3*4 snake_case_name https://x.com/a_b_c", t.text)
+        assertEquals(FontWeight.Bold, t.spanStyles.first { it.start == 0 }.item.fontWeight)
+        assertEquals(2, t.getLinkAnnotations(0, t.length).size)
+        assertFalse(shown)
+        assertEquals(1, discord("||secret|| https://x.com", Color.White, null).let { it.getLinkAnnotations(0, it.length).size })
+    }
+
+    @Test fun `only a few emoji alone are drawn big`() {
+        for (s in listOf("\uD83D\uDE02", "\u2764\uFE0F", "\uD83D\uDE02 \uD83D\uDE02", "\uD83D\uDC4D\uD83C\uDFFD")) assertTrue(s, justEmoji(s))
+        for (s in listOf("ok \uD83D\uDE02", "", "123", "...", "\uD83D\uDE02".repeat(5))) assertFalse(s, justEmoji(s))
+    }
+}

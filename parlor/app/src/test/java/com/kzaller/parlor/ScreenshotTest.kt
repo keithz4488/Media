@@ -17,6 +17,10 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
@@ -211,6 +215,53 @@ class ScreenshotTest {
         compose.waitForIdle()
         org.junit.Assert.assertEquals(listOf("look!" to picked), sent)
         compose.onNodeWithText("beach.png").assertDoesNotExist()
+    }
+    @Test fun swipingAMessageAnswersIt() {
+        val sent = mutableListOf<String>()
+        val base = chat(Source.MESSENGER, Route.APP_REPLY)
+        val reply = Message(40, "x", null, "> Found the charger, it was in the blue bag the whole time\nmystery solved", ago(0), true, Delivery.SENT)
+        compose.setContent { ParlorTheme { ChatScreen(base.copy(messages = listOf(Message(41, "x", "Priya Raman", "\uD83D\uDE02", ago(0)), reply) + base.messages), ChatActions(back = {}, send = { sent += it })) } }
+        compose.onNodeWithText("mystery solved").assertIsDisplayed()
+        compose.onNodeWithText("ok crisis over").performTouchInput { swipeRight(startX = left, endX = left + 400f, durationMillis = 300) }
+        compose.waitForIdle()
+        compose.onNodeWithText("Replying to Priya Raman").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Reply in Messenger").performTextInput("phew")
+        save("reply")
+        compose.onNodeWithContentDescription("Send").performClick()
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals(listOf("> ok crisis over\nphew"), sent)
+        compose.onNodeWithText("Replying to Priya Raman").assertDoesNotExist()
+        compose.onNodeWithText("ok crisis over").performTouchInput { doubleClick() }
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals("\u2764\uFE0F to \u201Cok crisis over\u201D", sent.last())
+        compose.onNodeWithText("ok crisis over").performTouchInput { longClick() }
+        compose.onNodeWithText("Forward or share").assertExists()
+        compose.onNodeWithText("Delete from Textris").assertExists()
+    }
+    @Test fun searchingAChatAndItsMenu() {
+        val base = chat(Source.DISCORD, Route.APP_REPLY)
+        val fancy = Message(50, "x", "Priya Raman", "**big** news, *really*: ||we won|| `gg` ~~gl~~", ago(0))
+        compose.setContent { ParlorTheme { ChatScreen(base.copy(conversation = base.conversation.copy(nickname = "Pri"), messages = listOf(fancy) + base.messages), ChatActions(back = {}, find = { w -> base.messages.filter { w in it.text } })) } }
+        compose.onNodeWithText("Pri").assertIsDisplayed()
+        compose.onNodeWithText("big news, really: we won gg gl").assertExists()
+        compose.onNodeWithContentDescription("Chat options").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Nickname").assertExists()
+        compose.onNodeWithText("Search this chat").performClick()
+        compose.onNodeWithContentDescription("Search this chat").performTextInput("seating")
+        compose.waitForIdle()
+        save("chat-search")
+        compose.onAllNodesWithText("Yes please, somewhere with outdoor seating").onLast().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Search this chat").assertDoesNotExist()
+        compose.onNodeWithText("Yes please, somewhere with outdoor seating").assertIsDisplayed()
+    }
+    @Test fun discordFormatting() = shoot("discord-words") {
+        val base = chat(Source.DISCORD, Route.APP_REPLY)
+        ChatScreen(base.copy(messages = listOf(Message(50, "x", "Priya Raman", "**big** news, *really*: ||we won|| `gg` ~~gl~~", ago(0))) + base.messages), ChatActions(back = {}))
+    }
+    @Test fun inboxMarks() = shoot("inbox-marks") {
+        InboxScreen(buildInbox(people.map { r -> r.copy(conversation = r.conversation.let { if (it.id == "7") it.copy(draft = "running la") else if (it.id == "6") it.copy(mutedUntil = Long.MAX_VALUE) else it }) }, "", false, enabled), InboxActions(newText = {}))
     }
     @Test fun welcome() = shoot("welcome") { SetupScreen(SetupState(true, true, false, enabled, false), SetupActions()) }
 

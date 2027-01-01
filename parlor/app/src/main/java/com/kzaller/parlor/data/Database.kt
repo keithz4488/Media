@@ -1,5 +1,7 @@
 package com.kzaller.parlor.data
 
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
@@ -31,7 +33,16 @@ data class Conversation(
     val readAt: Long = 0,
     val pinned: Boolean = false,
     val archived: Boolean = false,
+    /** What you call this chat, whatever its app says. */
+    val nickname: String? = null,
+    /** No alerts before this time. */
+    @ColumnInfo(defaultValue = "0") val mutedUntil: Long = 0,
+    /** Typed but not sent. */
+    @ColumnInfo(defaultValue = "") val draft: String = "",
 )
+
+val Conversation.name get() = nickname ?: title
+fun Conversation.muted(now: Long = System.currentTimeMillis()) = mutedUntil > now
 
 enum class Delivery { RECEIVED, SENDING, SENT, FAILED }
 
@@ -58,6 +69,8 @@ data class Message(
     val attachment: String? = null,
     val providerKey: String? = null,
     val notifKey: String? = null,
+    /** Deleted here. The row stays, because its keys are what stop the same message from coming back. */
+    @ColumnInfo(defaultValue = "0") val hidden: Boolean = false,
 )
 
 data class InboxRow(
@@ -69,7 +82,7 @@ data class InboxRow(
 data class SameMessage(val groupChat: String, val groupMessage: Long, val seenChat: String, val seenMessage: Long)
 
 private const val ROW = """SELECT c.*, (SELECT COUNT(*) FROM messages m
-    WHERE m.conversationId = c.id AND m.fromMe = 0 AND m.at > c.readAt) AS unread
+    WHERE m.conversationId = c.id AND m.fromMe = 0 AND m.hidden = 0 AND m.at > c.readAt) AS unread
     FROM conversations c """
 
 @Dao
@@ -79,8 +92,8 @@ interface ParlorDao {
 
     /** [pattern] is a LIKE pattern whose wildcards are escaped with a backslash. */
     @Query(
-        """$ROW WHERE c.title LIKE :pattern ESCAPE '\' OR EXISTS (SELECT 1 FROM messages m
-        WHERE m.conversationId = c.id AND m.text LIKE :pattern ESCAPE '\')
+        """$ROW WHERE c.title LIKE :pattern ESCAPE '\' OR c.nickname LIKE :pattern ESCAPE '\' OR EXISTS (SELECT 1 FROM messages m
+        WHERE m.conversationId = c.id AND m.hidden = 0 AND m.text LIKE :pattern ESCAPE '\')
         ORDER BY c.lastAt DESC LIMIT 100""",
     )
     fun search(pattern: String): Flow<List<InboxRow>>
@@ -88,7 +101,7 @@ interface ParlorDao {
     @Query("SELECT * FROM conversations WHERE id = :id")
     fun watchConversation(id: String): Flow<Conversation?>
 
-    @Query("SELECT * FROM messages WHERE conversationId = :id ORDER BY at DESC, id DESC LIMIT :limit")
+    @Query("SELECT * FROM messages WHERE conversationId = :id AND hidden = 0 ORDER BY at DESC, id DESC LIMIT :limit")
     fun watchMessages(id: String, limit: Int): Flow<List<Message>>
 
     @Query("SELECT * FROM conversations WHERE id = :id")
@@ -132,7 +145,7 @@ interface ParlorDao {
     @Query("SELECT * FROM messages WHERE conversationId = :id AND notifKey IS NOT NULL AND providerKey IS NULL ORDER BY at")
     suspend fun onlyNotified(id: String): List<Message>
 
-    @Query("SELECT * FROM messages WHERE conversationId = :id ORDER BY at DESC, id DESC LIMIT 1")
+    @Query("SELECT * FROM messages WHERE conversationId = :id AND hidden = 0 ORDER BY at DESC, id DESC LIMIT 1")
     suspend fun latest(id: String): Message?
 
     @Query("SELECT sender FROM messages WHERE conversationId = :id AND fromMe = 0 AND sender IS NOT NULL GROUP BY sender ORDER BY COUNT(*) DESC LIMIT 4")
@@ -144,7 +157,7 @@ interface ParlorDao {
     @Query("DELETE FROM conversations WHERE id = :id")
     suspend fun deleteConversation(id: String)
 
-    @Query("SELECT MIN(m.at) FROM messages m JOIN conversations c ON c.id = m.conversationId WHERE c.id = :id AND m.fromMe = 0 AND m.at > c.readAt")
+    @Query("SELECT MIN(m.at) FROM messages m JOIN conversations c ON c.id = m.conversationId WHERE c.id = :id AND m.fromMe = 0 AND m.hidden = 0 AND m.at > c.readAt")
     suspend fun oldestUnread(id: String): Long?
 
     @Query("UPDATE conversations SET readAt = MAX(readAt, :at) WHERE id = :id")
@@ -201,11 +214,57 @@ interface ParlorDao {
     @Query("UPDATE messages SET delivery = 'FAILED' WHERE id = :id")
     suspend fun markFailed(id: Long)
 
+    @Query("SELECT * FROM conversations WHERE lastAt > 0 ORDER BY lastAt DESC")
+    suspend fun recent(): List<Conversation>
+
+    @Query("SELECT * FROM messages WHERE conversationId = :id AND hidden = 0 AND text LIKE :pattern ESCAPE '\\' ORDER BY at DESC, id DESC LIMIT 200")
+    suspend fun find(id: String, pattern: String): List<Message>
+
+    @Query("SELECT * FROM messages WHERE conversationId = :id AND hidden = 0 AND attachment IS NOT NULL ORDER BY at DESC, id DESC LIMIT 500")
+    suspend fun pictures(id: String): List<Message>
+
+    @Query("SELECT COUNT(*) FROM messages WHERE conversationId = :id AND hidden = 0 AND at >= :at")
+    suspend fun countSince(id: String, at: Long): Int
+
+    /** Back to just before their newest message. */
+    @Query("UPDATE conversations SET readAt = COALESCE((SELECT MAX(at) FROM messages WHERE conversationId = :id AND fromMe = 0 AND hidden = 0) - 1, readAt) WHERE id = :id")
+    suspend fun markUnread(id: String)
+
+    @Query("UPDATE conversations SET nickname = :name WHERE id = :id")
+    suspend fun setNickname(id: String, name: String?)
+
+    @Query("UPDATE conversations SET mutedUntil = :until WHERE id = :id")
+    suspend fun setMuted(id: String, until: Long)
+
+    @Query("UPDATE conversations SET draft = :text WHERE id = :id")
+    suspend fun setDraft(id: String, text: String)
+
+    @Query("UPDATE messages SET hidden = 1 WHERE id = :id")
+    suspend fun hide(id: Long)
+
+    @Query("UPDATE messages SET hidden = 1 WHERE conversationId = :id")
+    suspend fun hideAll(id: String)
+
+    /** Empties deleted messages once their other copy, matched by its words, can no longer be on the way. */
+    @Query("UPDATE messages SET text = '', attachment = NULL, sender = NULL WHERE hidden = 1 AND at < :before")
+    suspend fun wipeHidden(before: Long)
+
     @Query("DELETE FROM messages") suspend fun deleteMessages()
     @Query("DELETE FROM conversations") suspend fun deleteConversations()
 }
 
-@Database(entities = [Conversation::class, Message::class], version = 1, exportSchema = false)
+@Database(entities = [Conversation::class, Message::class], version = 2, exportSchema = false)
 abstract class ParlorDatabase : RoomDatabase() {
     abstract fun dao(): ParlorDao
+
+    companion object {
+        val TO_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE conversations ADD COLUMN nickname TEXT")
+                db.execSQL("ALTER TABLE conversations ADD COLUMN mutedUntil INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE conversations ADD COLUMN draft TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE messages ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+    }
 }

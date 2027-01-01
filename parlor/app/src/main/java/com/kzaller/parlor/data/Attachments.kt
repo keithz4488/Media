@@ -1,5 +1,9 @@
 package com.kzaller.parlor.data
 
+import android.content.ContentValues
+import android.graphics.BitmapFactory
+import android.os.Build
+import android.provider.MediaStore
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.Context
@@ -38,6 +42,36 @@ class Attachments(private val context: Context) {
             resolver.openInputStream(uri)!!.use { input -> file.outputStream().use { input.copyTo(it) } }
             Attached(file.path, name, type)
         }.onFailure { Log.w("Parlor", "Could not take a file", it) }.getOrNull()
+    }
+
+    /** A copy of a message's picture with a proper name and type, which the stored one lacks. */
+    suspend fun picture(address: String): Attached? = withContext(Dispatchers.IO) {
+        runCatching {
+            val uri = Uri.parse(address)
+            val look = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it, null, look) }
+            val type = look.outMimeType ?: "image/jpeg"
+            val file = File(File(outbox, UUID.randomUUID().toString()).apply { mkdirs() }, "Textris-${System.currentTimeMillis()}.${type.substringAfter('/').replace("jpeg", "jpg")}")
+            context.contentResolver.openInputStream(uri)!!.use { input -> file.outputStream().use { input.copyTo(it) } }
+            Attached(file.path, file.name, type)
+        }.onFailure { Log.w("Parlor", "Could not copy a picture", it) }.getOrNull()
+    }
+
+    /** Into the phone's gallery. Android 10 and up need no permission for it. */
+    suspend fun saveToGallery(address: String): Boolean {
+        if (Build.VERSION.SDK_INT < 29) return false
+        val a = picture(address) ?: return false
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val resolver = context.contentResolver
+                val to = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, ContentValues().apply {
+                    put(MediaStore.Images.Media.DISPLAY_NAME, a.name)
+                    put(MediaStore.Images.Media.MIME_TYPE, a.type)
+                    put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Textris")
+                })!!
+                resolver.openOutputStream(to)!!.use { out -> File(a.path).inputStream().use { it.copyTo(out) } }
+            }.onFailure { Log.w("Parlor", "Could not save a picture", it) }.isSuccess
+        }
     }
 
     fun share(path: String): Uri = FileProvider.getUriForFile(context, context.packageName + ".files", File(path))

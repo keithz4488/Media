@@ -85,6 +85,8 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.coil.gif)
     implementation(libs.haze)
+    implementation(libs.swipe)
+    implementation(libs.telephoto)
     implementation(libs.androidx.emoji2.emojipicker)
 
     testImplementation(libs.junit)

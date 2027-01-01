@@ -1,5 +1,7 @@
 package com.kzaller.parlor.ui
 
+import com.kzaller.parlor.data.Reactions
+import com.kzaller.parlor.data.Replies
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -109,12 +111,46 @@ class ParlorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun importHistory(files: List<android.net.Uri>) = app.scope.launch { app.history.import(files) }
 
-    fun markRead(id: String) = viewModelScope.launch {
+    fun markRead(id: String) = viewModelScope.launch { app.markRead(id) }
+    fun markUnread(id: String) = viewModelScope.launch { dao.markUnread(id) }
+    fun mute(id: String, until: Long) = viewModelScope.launch {
+        dao.setMuted(id, until)
+        if (until > 0) app.alerts.cancel(id)
+    }
+    fun rename(id: String, name: String?) = viewModelScope.launch { dao.setNickname(id, name?.trim()?.ifEmpty { null }) }
+    fun delete(messageId: Long) = app.scope.launch { app.store.delete(messageId) }
+    fun deleteChat(id: String) = app.scope.launch {
+        if (openChat.value == id) openChat.value = null
         app.alerts.cancel(id)
-        dao.markRead(id, System.currentTimeMillis())
-        if (prefs.clearOriginals.value) {
-            app.notifications.handles.value[id]?.let { ParlorListenerService.dismiss(it.notificationKey) }
-        }
+        app.store.deleteChat(id)
+    }
+
+    // On the app's scope, since it is saved as the chat closes.
+    fun saveDraft(id: String, text: String) = app.scope.launch { dao.setDraft(id, text) }
+
+    suspend fun find(id: String, words: String): List<Message> =
+        if (words.isBlank()) emptyList() else dao.find(id, MessageStore.likePattern(words)).filter { Reactions.read(it.text) == null }
+    suspend fun pictures(id: String) = dao.pictures(id)
+    suspend fun picture(address: String) = app.files.picture(address)
+    suspend fun saveToGallery(address: String) = app.files.saveToGallery(address)
+    fun lend(a: Attached) = app.files.share(a.path)
+
+    /** Loads the open chat back as far as [m]. */
+    fun reach(m: Message) = viewModelScope.launch { depth.value = maxOf(depth.value, dao.countSince(m.conversationId, m.at) + PAGE) }
+
+    /** Other chats that can be written to right now. */
+    suspend fun targets(from: String): List<Conversation> = dao.recent().filter {
+        it.id != from && it.source in prefs.sources.value && routeFor(it, app.notifications.handles.value[it.id], app.sender.smsAllowed(), false) != Route.NONE
+    }
+
+    private var carried: Pair<String, Attached>? = null
+    fun carriedTo(id: String): Attached? = carried?.takeIf { it.first == id }?.second.also { if (it != null) carried = null }
+
+    /** Opens [to] with [m] waiting in its message box, to be looked over and sent. */
+    fun forward(to: Conversation, m: Message) = viewModelScope.launch {
+        m.attachment?.let { address -> app.files.picture(address) }?.let { carried = to.id to it }
+        if (m.text.isNotEmpty()) dao.setDraft(to.id, Replies.body(m.text))
+        open(to.id)
     }
 
     fun setPinned(id: String, on: Boolean) = viewModelScope.launch { dao.setPinned(id, on) }

@@ -1,5 +1,12 @@
 package com.kzaller.parlor.ui
 
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.MarkChatUnread
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.NotificationsOff
+import com.kzaller.parlor.data.Replies
+import com.kzaller.parlor.data.muted
+import com.kzaller.parlor.data.name
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
@@ -103,6 +110,10 @@ class InboxActions(
     val favorite: (String, Boolean) -> Unit = { _, _ -> },
     val archive: (String, Boolean) -> Unit = { _, _ -> },
     val markRead: (String) -> Unit = {},
+    val markUnread: (String) -> Unit = {},
+    /** Until when; 0 turns alerts back on. */
+    val mute: (String, Long) -> Unit = { _, _ -> },
+    val delete: (String) -> Unit = {},
     val settings: () -> Unit = {},
     /** Null when texts are off or not permitted. */
     val newText: (() -> Unit)? = null,
@@ -260,7 +271,7 @@ private fun ChatList(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(Icons.Rounded.Star, null, tint = LocalRoom.current.home.light)
-                    Text("Tap the star in any chat to keep it up here as a favorite.", Modifier.padding(start = 12.dp), style = MaterialTheme.typography.bodyMedium)
+                    Text("Hold any chat and add it to favorites to keep it up here.", Modifier.padding(start = 12.dp), style = MaterialTheme.typography.bodyMedium)
                 }
             }
             if (favorites.isNotEmpty()) {
@@ -291,7 +302,7 @@ private fun Heading(text: String, modifier: Modifier) = Text(
 )
 
 @Composable
-private fun SearchField(query: String, onQuery: (String) -> Unit, onClose: () -> Unit) {
+internal fun SearchField(query: String, onQuery: (String) -> Unit, onClose: () -> Unit, hint: String = "Search people and messages") {
     val room = LocalRoom.current
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
@@ -301,9 +312,9 @@ private fun SearchField(query: String, onQuery: (String) -> Unit, onClose: () ->
     ) {
         Icon(Icons.Rounded.Search, null, tint = room.quiet)
         Box(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-            if (query.isEmpty()) Text("Search people and messages", style = MaterialTheme.typography.bodyLarge, color = room.quiet, maxLines = 1)
+            if (query.isEmpty()) Text(hint, style = MaterialTheme.typography.bodyLarge, color = room.quiet, maxLines = 1)
             BasicTextField(
-                query, onQuery, Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = "Search people and messages" },
+                query, onQuery, Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = hint },
                 singleLine = true, textStyle = MaterialTheme.typography.bodyLarge.copy(color = room.ink), cursorBrush = SolidColor(room.ink),
             )
         }
@@ -332,7 +343,7 @@ private fun Favorite(row: InboxRow, modifier: Modifier, onClick: () -> Unit, onH
             ) { Text(if (row.unread > 99) "99+" else "${row.unread}", style = MaterialTheme.typography.labelSmall, color = lamp.onBubble) }
         }
         Text(
-            if (c.isGroup) c.title else c.title.substringBefore(' '), Modifier.padding(top = 10.dp, start = 4.dp, end = 4.dp),
+            if (c.isGroup) c.name else c.name.substringBefore(' '), Modifier.padding(top = 10.dp, start = 4.dp, end = 4.dp),
             style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
     }
@@ -366,7 +377,8 @@ private fun ChatRow(row: InboxRow, selected: Boolean, modifier: Modifier, onClic
         Avatar(c, 54.dp)
         Column(Modifier.weight(1f).padding(start = 16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(c.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(c.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (c.muted()) Icon(Icons.Rounded.NotificationsOff, "Muted", Modifier.padding(start = 6.dp).size(16.dp), tint = room.quiet)
                 Text(
                     shortTime(LocalContext.current, c.lastAt), Modifier.padding(start = 10.dp),
                     style = MaterialTheme.typography.labelMedium, color = if (unread) room.lamp(c.source).light else room.quiet,
@@ -374,13 +386,15 @@ private fun ChatRow(row: InboxRow, selected: Boolean, modifier: Modifier, onClic
             }
             Spacer(Modifier.height(2.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
+                val drafted = c.draft.isNotBlank()
                 val who = when {
+                    drafted -> "Draft: "
                     c.lastFromMe -> "You: "
                     c.isGroup && c.lastSender != null -> c.lastSender.substringBefore(' ') + ": "
                     else -> ""
                 }
                 Text(
-                    who + c.lastText.replace('\n', ' '), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
+                    who + (if (drafted) c.draft else Replies.body(c.lastText)).replace('\n', ' '), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
                     color = if (unread) room.ink else room.quiet, fontWeight = if (unread) FontWeight(500) else null,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
@@ -401,14 +415,28 @@ private fun ChatRow(row: InboxRow, selected: Boolean, modifier: Modifier, onClic
 @Composable
 private fun HeldSheet(row: InboxRow, actions: InboxActions, onDone: () -> Unit) {
     val c = row.conversation
+    var deleting by remember { mutableStateOf(false) }
+    var muting by remember { mutableStateOf(false) }
+    if (deleting) {
+        ConfirmDelete("Delete this chat from Textris?", "${appName(c.source).replaceFirstChar(Char::uppercase)} still has it, and new messages will start it again here.", onDone) { actions.delete(c.id) }
+        return
+    }
+    if (muting) {
+        MuteDialog(onDone) { actions.mute(c.id, it) }
+        return
+    }
     ModalBottomSheet(onDone) {
         Column(Modifier.navigationBarsPadding().padding(bottom = 12.dp)) {
-            Text(c.title, Modifier.padding(horizontal = 24.dp, vertical = 8.dp), style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(c.name, Modifier.padding(horizontal = 24.dp, vertical = 8.dp), style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             SheetAction(if (c.pinned) Icons.Rounded.Star else Icons.Rounded.StarBorder, if (c.pinned) "Remove from favorites" else "Add to favorites") { actions.favorite(c.id, !c.pinned); onDone() }
             if (row.unread > 0) SheetAction(Icons.Rounded.DoneAll, "Mark as read") { actions.markRead(c.id); onDone() }
+            else SheetAction(Icons.Rounded.MarkChatUnread, "Mark as unread") { actions.markUnread(c.id); onDone() }
+            if (c.muted()) SheetAction(Icons.Rounded.Notifications, "Unmute") { actions.mute(c.id, 0); onDone() }
+            else SheetAction(Icons.Rounded.NotificationsOff, "Mute") { muting = true }
             SheetAction(if (c.archived) Icons.Rounded.Unarchive else Icons.Rounded.Archive, if (c.archived) "Move to inbox" else "Archive") {
                 actions.archive(c.id, !c.archived); onDone()
             }
+            SheetAction(Icons.Rounded.Delete, "Delete from Textris") { deleting = true }
         }
     }
 }

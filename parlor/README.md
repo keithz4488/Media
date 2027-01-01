@@ -56,6 +56,15 @@ The + button, or a GIF from the keyboard. If the other app's notification reply 
 here; otherwise that app opens with the file attached, and you press send there. A GIF someone sends you shows up
 when their app puts it in the notification, and offers to open that app when it does not.
 
+## Replies and the rest
+
+Swipe a message to answer it. Like reactions, a true reply belongs to the app that owns the chat, so it goes out as
+`> their words` above yours, which Discord draws as a quote. Textris shows the quote, and tapping it goes to the message.
+
+Also here: double-tap for a heart, forward, delete (from Textris only), search in a chat, photos, nicknames, mute,
+mark as unread, drafts, and Discord's formatting. Not possible from outside the other apps: typing and read status,
+editing or unsending, calls, who is online, and Discord channels that do not notify you.
+
 ## RCS groups
 
 Google Messages files RCS groups in the phone's store under a code instead of names. `data/RcsGroups.kt` names
@@ -74,6 +83,7 @@ Settings > Apps > Textris > three dots > **Allow restricted settings**, then try
 ## Borrowed with thanks
 
 - [Haze](https://github.com/chrisbanes/haze) by Chris Banes, the glass blur (Apache 2.0)
+- [swipe](https://github.com/saket/swipe) and [Telephoto](https://github.com/saket/telephoto) by Saket Narayan, swiping to reply and zooming photos (Apache 2.0)
 - [Coil](https://github.com/coil-kt/coil), image loading (Apache 2.0)
 - [Retro Grid](https://magicui.design/docs/components/retro-grid) from Magic UI, redrawn for Compose (MIT)
 - [Pixelarticons](https://github.com/halfmage/pixelarticons) by Gerrit Halfmann, the sprites (MIT)

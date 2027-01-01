@@ -1,5 +1,29 @@
 package com.kzaller.parlor.ui
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.material.icons.automirrored.rounded.Reply
+import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.NotificationsOff
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import com.kzaller.parlor.data.Conversation
+import com.kzaller.parlor.data.Replies
+import com.kzaller.parlor.data.muted
+import com.kzaller.parlor.data.name
+import kotlinx.coroutines.delay
+import me.saket.swipe.SwipeAction
+import me.saket.swipe.SwipeableActionsBox
 import android.util.Patterns
 import android.net.Uri
 import android.widget.Toast
@@ -133,7 +157,25 @@ class ChatActions(
     val seen: () -> Unit = {},
     val favorite: (Boolean) -> Unit = {},
     val loadOlder: () -> Unit = {},
+    val draft: (String) -> Unit = {},
+    /** A picture forwarded from another chat, handed over once. */
+    val carried: () -> Attached? = { null },
+    val find: suspend (String) -> List<Message> = { emptyList() },
+    /** Loads back as far as this message. */
+    val reach: (Message) -> Unit = {},
+    val pictures: suspend () -> List<Message> = { emptyList() },
+    val targets: suspend () -> List<Conversation> = { emptyList() },
+    val forward: (Conversation, Message) -> Unit = { _, _ -> },
+    val share: (Message) -> Unit = {},
+    val save: (String) -> Unit = {},
+    val delete: (Long) -> Unit = {},
+    val mute: (Long) -> Unit = {},
+    val rename: (String?) -> Unit = {},
+    /** Null when there is no number to call. */
+    val call: (() -> Unit)? = null,
 )
+
+private enum class Asking { PHOTOS, NAME, MUTE }
 
 private const val GROUP_GAP_MS = 5 * 60_000L
 
@@ -144,6 +186,19 @@ fun ChatScreen(state: ChatState, actions: ChatActions) {
     val messages = folded.messages
     var pickFor by remember { mutableStateOf<Message?>(null) }
     val react = { m: Message, emoji: String -> actions.send(Reactions.write(emoji, m, if (state.route == Route.SMS) 140 else 60)) }
+    var replyTo by remember { mutableStateOf<Message?>(null) }
+    var viewing by remember { mutableStateOf<Message?>(null) }
+    var forwarding by remember { mutableStateOf<Message?>(null) }
+    var deleting by remember { mutableStateOf<Message?>(null) }
+    var asking by remember { mutableStateOf<Asking?>(null) }
+    var search by rememberSaveable { mutableStateOf<String?>(null) }
+    var target by remember { mutableStateOf<Long?>(null) }
+    var flash by remember { mutableStateOf<Long?>(null) }
+    // Where you had read up to when you came in, if anything was waiting.
+    val readUpTo = remember { c.readAt.takeIf { at -> messages.any { !it.fromMe && it.at > at } } }
+    val firstNew = readUpTo?.let { at -> messages.lastOrNull { !it.fromMe && it.at > at }?.id }
+    val scope = rememberCoroutineScope()
+    BackHandler(search != null) { search = null }
     val haze = remember { HazeState() }
     val list = rememberLazyListState()
     val density = LocalDensity.current
@@ -160,20 +215,28 @@ fun ChatScreen(state: ChatState, actions: ChatActions) {
     val nearTop by remember { derivedStateOf { (list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= list.layoutInfo.totalItemsCount - 10 } }
     LaunchedEffect(nearTop, state.messages.size) { if (nearTop) actions.loadOlder() }
 
+    LaunchedEffect(target, messages) {
+        val i = messages.indexOfFirst { it.id == target }
+        if (i < 0) return@LaunchedEffect
+        list.scrollToItem(i, -with(density) { 200.dp.roundToPx() })
+        flash = target
+        target = null
+    }
+    LaunchedEffect(flash) { if (flash != null) { delay(1_400); flash = null } }
+    val faraway by remember { derivedStateOf { list.firstVisibleItemIndex > 4 } }
+
     Banded(
         LocalRoom.current.band(c.source),
         header = {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            search?.let { words -> SearchField(words, { search = it }, { search = null }, "Search this chat") } ?: Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 actions.back?.let { IconButton(it) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } }
                 Avatar(c, 46.dp, Modifier.padding(start = if (actions.back == null) 12.dp else 2.dp), badge = false)
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                    Text(c.title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(c.name, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(c.source.label, style = MaterialTheme.typography.labelMedium)
                 }
-                IconButton({ actions.favorite(!c.pinned) }) {
-                    Icon(if (c.pinned) Icons.Rounded.Star else Icons.Rounded.StarBorder, if (c.pinned) "Remove from favorites" else "Add to favorites")
-                }
                 IconButton(actions.openOriginal) { Icon(Icons.AutoMirrored.Rounded.OpenInNew, "Open in ${appName(c.source)}", Modifier.size(20.dp)) }
+                ChatMenu(c, actions, { search = "" }) { asking = it }
             }
         },
     ) {
@@ -186,11 +249,18 @@ fun ChatScreen(state: ChatState, actions: ChatActions) {
                 val newer = messages.getOrNull(i - 1)
                 val newDay = older == null || !sameDay(older.at, m.at)
                 Column(Modifier.animateItem()) {
+                    if (m.id == firstNew) Row(Modifier.fillMaxWidth().padding(top = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+                        val light = LocalRoom.current.lamp(c.source).light
+                        Box(Modifier.weight(1f).height(1.dp).background(light))
+                        Text("New", Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.labelMedium, color = light)
+                        Box(Modifier.weight(1f).height(1.dp).background(light))
+                    }
                     if (newDay) Text(
                         dayName(m.at), Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 10.dp),
                         style = MaterialTheme.typography.labelMedium, color = LocalRoom.current.quiet, textAlign = TextAlign.Center,
                     )
-                    Bubble(
+                    val quoted = remember(m.text, messages) { Replies.read(m.text)?.let { Replies.target(it, messages, i) } }
+                    SwipeToReply(state.route != Route.NONE, { replyTo = m }) { Bubble(
                         m, c.source, c.isGroup,
                         joinsOlder = !newDay && together(older, m),
                         joinsNewer = newer != null && sameDay(m.at, newer.at) && together(m, newer),
@@ -199,10 +269,23 @@ fun ChatScreen(state: ChatState, actions: ChatActions) {
                         onMore = { pickFor = m },
                         onRetry = { actions.retry(m.id) },
                         onOpen = actions.openOriginal,
-                    )
+                        flash = m.id == flash,
+                        onReply = if (state.route == Route.NONE) null else ({ replyTo = m }),
+                        onQuote = quoted?.let { q -> { target = q.id } },
+                        onView = { viewing = m },
+                        onForward = { forwarding = m },
+                        onDelete = { deleting = m },
+                    ) }
                 }
             }
         }
+
+        if (faraway) Box(
+            Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = with(density) { bottomPx.toDp() } + 10.dp).size(48.dp)
+                .clip(CircleShape).background(LocalRoom.current.raised).border(1.dp, LocalRoom.current.line, CircleShape)
+                .clickable(role = Role.Button) { scope.launch { list.scrollToItem(0) } },
+            contentAlignment = Alignment.Center,
+        ) { Icon(Icons.Rounded.KeyboardArrowDown, "Jump to the newest message") }
 
         Box(
             Modifier.align(Alignment.BottomCenter).onSizeChanged { bottomPx = it.height }
@@ -210,10 +293,56 @@ fun ChatScreen(state: ChatState, actions: ChatActions) {
                 .fillMaxWidth().glass(haze, gameShape(4, 4.dp)),
         ) {
             if (state.route == Route.NONE) CannotReply(c.source, c.isGroup, actions.openOriginal)
-            else Composer(c.id, c.source, state.route, state.takes, actions)
+            else Composer(c, state.route, state.takes, actions, replyTo) { replyTo = null }
+        }
+        search?.let { words ->
+            Found(words, actions.find) { m -> actions.reach(m); target = m.id; search = null }
         }
     }
+    viewing?.let { m -> Viewer(m, { viewing = null }, { actions.save(m.attachment!!) }) { actions.share(m) } }
+    forwarding?.let { m -> ForwardSheet(actions.targets, { forwarding = null }, { forwarding = null; actions.share(m) }) { forwarding = null; actions.forward(it, m) } }
+    deleting?.let { m ->
+        ConfirmDelete("Delete from Textris?", "It only goes from here. ${appName(c.source).replaceFirstChar(Char::uppercase)} and the other person still have it.", { deleting = null }) { actions.delete(m.id) }
+    }
+    when (asking) {
+        Asking.PHOTOS -> Gallery(actions.pictures, { asking = null }) { viewing = it }
+        Asking.NAME -> NameDialog(c, { asking = null }, actions.rename)
+        Asking.MUTE -> MuteDialog({ asking = null }, actions.mute)
+        null -> {}
+    }
     pickFor?.let { m -> EmojiSheet({ pickFor = null }) { react(m, it); pickFor = null } }
+}
+
+/** Swipe a message either way to answer it. */
+@Composable
+private fun SwipeToReply(on: Boolean, onReply: () -> Unit, content: @Composable () -> Unit) {
+    if (!on) return content()
+    val haptic = LocalHapticFeedback.current
+    val reply = SwipeAction(
+        onSwipe = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); onReply() },
+        icon = { Icon(Icons.AutoMirrored.Rounded.Reply, null, Modifier.padding(horizontal = 14.dp), tint = LocalRoom.current.ink) },
+        background = Color.Transparent,
+    )
+    SwipeableActionsBox(startActions = listOf(reply), endActions = listOf(reply), swipeThreshold = 56.dp, backgroundUntilSwipeThreshold = Color.Transparent) { content() }
+}
+
+@Composable
+private fun ChatMenu(c: Conversation, actions: ChatActions, onSearch: () -> Unit, ask: (Asking) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val room = LocalRoom.current
+    Box {
+        IconButton({ open = true }) { Icon(Icons.Rounded.MoreVert, "Chat options") }
+        DropdownMenu(open, { open = false }, shape = gameShape(3, 4.dp), containerColor = room.ground, border = BorderStroke(1.dp, room.line)) {
+            @Composable fun item(icon: ImageVector, label: String, act: () -> Unit) =
+                DropdownMenuItem({ Text(label) }, { open = false; act() }, leadingIcon = { Icon(icon, null) })
+            item(Icons.Rounded.Search, "Search this chat", onSearch)
+            item(Icons.Rounded.Image, "Photos") { ask(Asking.PHOTOS) }
+            item(if (c.pinned) Icons.Rounded.Star else Icons.Rounded.StarBorder, if (c.pinned) "Remove from favorites" else "Add to favorites") { actions.favorite(!c.pinned) }
+            if (c.muted()) item(Icons.Rounded.Notifications, "Unmute") { actions.mute(0) } else item(Icons.Rounded.NotificationsOff, "Mute") { ask(Asking.MUTE) }
+            item(Icons.Rounded.Edit, "Nickname") { ask(Asking.NAME) }
+            actions.call?.let { item(Icons.Rounded.Call, "Call", it) }
+        }
+    }
 }
 
 fun appName(source: Source) = if (source == Source.TEXTS) "your texting app" else source.label
@@ -222,7 +351,15 @@ private fun together(a: Message, b: Message) = a.fromMe == b.fromMe && a.sender 
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Bubble(m: Message, source: Source, group: Boolean, joinsOlder: Boolean, joinsNewer: Boolean, reactions: List<Reaction>, onReact: ((String) -> Unit)?, onMore: () -> Unit, onRetry: () -> Unit, onOpen: () -> Unit) {
+private fun Bubble(m: Message, source: Source, group: Boolean, joinsOlder: Boolean, joinsNewer: Boolean, reactions: List<Reaction>, onReact: ((String) -> Unit)?, onMore: () -> Unit, onRetry: () -> Unit, onOpen: () -> Unit,
+    flash: Boolean, onReply: (() -> Unit)?, onQuote: (() -> Unit)?, onView: () -> Unit, onForward: () -> Unit, onDelete: () -> Unit,
+) {
+    var timed by remember { mutableStateOf(false) }
+    var revealed by remember { mutableStateOf(false) }
+    val reply = remember(m.text) { Replies.read(m.text) }
+    val said = reply?.text ?: m.text
+    val big = m.attachment == null && reply == null && remember(m.text) { justEmoji(m.text) }
+    val love = onReact?.takeIf { reactions.none { it.mine && it.emoji == HEART } }?.let { { it(HEART) } }
     var menu by remember { mutableStateOf(false) }
     var selecting by remember { mutableStateOf(false) }
     val room = LocalRoom.current
@@ -239,18 +376,26 @@ private fun Bubble(m: Message, source: Source, group: Boolean, joinsOlder: Boole
         }
         Box(Modifier.padding(start = if (m.fromMe) 52.dp else 0.dp, end = if (m.fromMe) 0.dp else 52.dp, bottom = if (reactions.isEmpty()) 0.dp else 20.dp)) {
         Column(
-            Modifier.widthIn(max = 440.dp).clip(shape).background(if (m.fromMe) lamp.bubble else room.raised)
-                .then(if (selecting) Modifier else Modifier.combinedClickable(remember { MutableInteractionSource() }, null, onLongClickLabel = "React or copy", onLongClick = { menu = true }) {}),
+            Modifier.widthIn(max = 440.dp).clip(shape).background(if (big) Color.Transparent else if (m.fromMe) lamp.bubble else room.raised)
+                .then(if (flash) Modifier.border(2.dp, lamp.light, shape) else Modifier)
+                .then(if (selecting) Modifier else Modifier.combinedClickable(remember { MutableInteractionSource() }, null, onLongClickLabel = "Message options", onLongClick = { menu = true }, onDoubleClick = love) { timed = !timed }),
         ) {
+            if (reply != null) Quote(
+                reply.quote, if (m.fromMe) lamp.onBubble else room.ink, if (m.fromMe) lamp.onBubble else lamp.light,
+                Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp).then(if (onQuote != null) Modifier.clickable(onClickLabel = "Go to that message", onClick = onQuote) else Modifier),
+            )
             if (m.attachment != null) AsyncImage(
                 m.attachment, if (m.fromMe) "Photo you sent" else "Photo from ${m.sender ?: "them"}",
-                Modifier.widthIn(min = 160.dp, max = 300.dp).heightIn(min = 120.dp, max = 340.dp), contentScale = ContentScale.Crop,
+                Modifier.widthIn(min = 160.dp, max = 300.dp).heightIn(min = 120.dp, max = 340.dp)
+                    .combinedClickable(onLongClickLabel = "Message options", onLongClick = { menu = true }, onDoubleClick = love, onClickLabel = "View photo", onClick = onView), contentScale = ContentScale.Crop,
             )
             if (m.text.isNotEmpty()) {
                 val words = @Composable {
                     Text(
-                        remember(m.text) { linked(m.text) }, Modifier.padding(horizontal = 15.dp, vertical = 10.dp),
-                        style = MaterialTheme.typography.bodyLarge, color = if (m.fromMe) lamp.onBubble else room.ink,
+                        words(said, source, if (m.fromMe) lamp.onBubble else room.ink, if (revealed) null else ({ revealed = true })),
+                        if (big) Modifier.padding(horizontal = 4.dp) else Modifier.padding(horizontal = 15.dp, vertical = 10.dp),
+                        style = if (big) MaterialTheme.typography.bodyLarge.copy(fontSize = 44.sp, lineHeight = 54.sp) else MaterialTheme.typography.bodyLarge,
+                        color = if (m.fromMe && !big) lamp.onBubble else room.ink,
                     )
                 }
                 if (selecting) SelectionContainer { words() } else words()
@@ -272,7 +417,7 @@ private fun Bubble(m: Message, source: Source, group: Boolean, joinsOlder: Boole
         ) {
             for ((emoji, n) in reactions.groupingBy { it.emoji }.eachCount()) Text(if (n > 1) "$emoji $n" else emoji, style = MaterialTheme.typography.bodyMedium, color = room.ink)
         }
-        MessageMenu(menu, { menu = false }, m, reactions.firstOrNull { it.mine }?.emoji, source, onReact, onMore, onSelect = { selecting = true })
+        MessageMenu(menu, { menu = false }, m, reactions.firstOrNull { it.mine }?.emoji, source, onReact, onMore, onSelect = { selecting = true }, onReply, onForward, onDelete)
         }
         if (m.delivery == Delivery.FAILED) {
             Text(
@@ -280,7 +425,7 @@ private fun Bubble(m: Message, source: Source, group: Boolean, joinsOlder: Boole
                 Modifier.clip(gameShape(2, 4.dp)).clickable(role = Role.Button, onClick = onRetry).padding(horizontal = 12.dp, vertical = 14.dp),
                 style = MaterialTheme.typography.labelMedium, color = room.danger,
             )
-        } else if (!joinsNewer) {
+        } else if (!joinsNewer || timed) {
             Text(
                 if (m.delivery == Delivery.SENDING) "Sending…" else clock(LocalContext.current, m.at),
                 Modifier.padding(start = 14.dp, end = 14.dp, top = 4.dp), style = MaterialTheme.typography.bodySmall, color = room.quiet,
@@ -289,10 +434,18 @@ private fun Bubble(m: Message, source: Source, group: Boolean, joinsOlder: Boole
     }
 }
 
+private const val HEART = "\u2764\uFE0F"
+
+@Composable
+private fun words(text: String, source: Source, ink: Color, onReveal: (() -> Unit)?): AnnotatedString = remember(text, source, ink, onReveal == null) {
+    if (source == Source.DISCORD) discord(text, ink, onReveal) else linked(text)
+}
+
 /** What holding a message offers. [onReact] is null while this chat cannot be answered. */
 @Composable
 private fun MessageMenu(
     open: Boolean, close: () -> Unit, m: Message, mine: String?, source: Source, onReact: ((String) -> Unit)?, onMore: () -> Unit, onSelect: () -> Unit,
+    onReply: (() -> Unit)?, onForward: () -> Unit, onDelete: () -> Unit,
 ) {
     val room = LocalRoom.current
     val clipboard = LocalClipboardManager.current
@@ -314,10 +467,13 @@ private fun MessageMenu(
             "You can react once this chat can be answered here.",
             Modifier.padding(horizontal = 16.dp, vertical = 8.dp).widthIn(max = 260.dp), style = MaterialTheme.typography.bodySmall, color = room.quiet,
         )
+        if (onReply != null) DropdownMenuItem({ Text("Reply") }, { close(); onReply() })
+        DropdownMenuItem({ Text("Forward or share") }, { close(); onForward() })
         if (m.text.isNotEmpty()) {
-            DropdownMenuItem({ Text("Copy") }, { clipboard.setText(AnnotatedString(m.text)); close() })
+            DropdownMenuItem({ Text("Copy") }, { clipboard.setText(AnnotatedString(Replies.body(m.text))); close() })
             DropdownMenuItem({ Text("Select part of it") }, { onSelect(); close() })
         }
+        DropdownMenuItem({ Text("Delete from Textris") }, { close(); onDelete() })
     }
 }
 
@@ -337,23 +493,6 @@ private fun EmojiSheet(onClose: () -> Unit, onPick: (String) -> Unit) {
     }
 }
 
-private val linkStyle = TextLinkStyles(SpanStyle(textDecoration = TextDecoration.Underline))
-
-internal fun linked(text: String): AnnotatedString = buildAnnotatedString {
-    append(text)
-    val m = Patterns.WEB_URL.matcher(text)
-    while (m.find()) {
-        // Skip the domain half of an email address.
-        if (m.start() > 0 && text[m.start() - 1] == '@') continue
-        val url = m.group()
-        // Android counts "kiss.\uD83D\uDE18" as an address.
-        val ending = url.substringBefore('/').substringBefore('?').substringBefore(':').substringAfterLast('.')
-        if ("://" !in url && !ending.all { it.isLetterOrDigit() }) continue
-        val full = if (url.contains("://")) url else "https://$url"
-        addLink(LinkAnnotation.Url(full, linkStyle), m.start(), m.end())
-    }
-}
-
 private val AttachedSaver = listSaver<MutableState<Attached?>, String>(
     save = { it.value?.run { listOf(path, name, type) }.orEmpty() },
     restore = { mutableStateOf(it.takeIf { it.size == 3 }?.let { (path, name, type) -> Attached(path, name, type) }) },
@@ -361,13 +500,20 @@ private val AttachedSaver = listSaver<MutableState<Attached?>, String>(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Composer(chatId: String, source: Source, route: Route, takes: (Attached) -> Boolean, actions: ChatActions) {
+private fun Composer(c: Conversation, route: Route, takes: (Attached) -> Boolean, actions: ChatActions, replyTo: Message?, doneReplying: () -> Unit) {
+    val chatId = c.id
+    val source = c.source
+    val focus = remember { FocusRequester() }
     val room = LocalRoom.current
     val lamp = room.lamp(source)
     val app = appName(source)
-    val draft = rememberSaveable(chatId, saver = TextFieldState.Saver) { TextFieldState() }
-    var file by rememberSaveable(chatId, saver = AttachedSaver) { mutableStateOf(null) }
+    val draft = rememberSaveable(chatId, saver = TextFieldState.Saver) { TextFieldState(c.draft) }
+    var file by rememberSaveable(chatId, saver = AttachedSaver) { mutableStateOf(actions.carried()) }
     var menu by remember { mutableStateOf(false) }
+    val keep = { actions.draft(draft.text.toString()) }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { keep() }
+    DisposableEffect(chatId) { onDispose { keep() } }
+    LaunchedEffect(replyTo?.id) { if (replyTo != null) focus.requestFocus() }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val take = { uri: Uri? ->
@@ -380,6 +526,12 @@ private fun Composer(chatId: String, source: Source, route: Route, takes: (Attac
     val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { take(it) }
     val hint = if (route == Route.SMS) "Text message" else "Reply in ${if (source == Source.TEXTS) "Messages" else source.label}"
     Column(Modifier.padding(6.dp)) {
+        replyTo?.let { m ->
+            Row(Modifier.fillMaxWidth().padding(start = 6.dp, top = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Quote(Replies.body(m.text).ifEmpty { "Photo" }, room.ink, lamp.light, Modifier.weight(1f), "Replying to ${if (m.fromMe) "yourself" else m.sender ?: c.name}")
+                IconButton(doneReplying) { Icon(Icons.Rounded.Close, "Cancel reply") }
+            }
+        }
         file?.let { f ->
             Row(Modifier.fillMaxWidth().padding(start = 6.dp, top = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (f.isImage) AsyncImage(File(f.path), null, Modifier.size(64.dp).clip(gameShape(2, 4.dp)), contentScale = ContentScale.Crop)
@@ -411,7 +563,7 @@ private fun Composer(chatId: String, source: Source, route: Route, takes: (Attac
                 BasicTextField(
                     draft,
                     // GIFs and stickers from the keyboard, and pasted pictures.
-                    Modifier.fillMaxWidth().semantics { contentDescription = hint }.contentReceiver { content ->
+                    Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = hint }.contentReceiver { content ->
                         if (!content.hasMediaType(MediaType.Image)) content
                         else content.consume { item -> item.uri?.let { take(it) } != null }
                     },
@@ -424,10 +576,11 @@ private fun Composer(chatId: String, source: Source, route: Route, takes: (Attac
             val fill by animateColorAsState(if (ready) lamp.bubble else room.line, label = "send")
             Box(
                 Modifier.size(48.dp).clip(gameShape(2, 4.dp)).background(fill).clickable(ready, role = Role.Button) {
-                    val words = draft.text.toString()
+                    val typed = draft.text.toString()
+                    val words = if (replyTo != null && typed.isNotBlank()) Replies.write(typed, replyTo) else typed
                     val f = file
                     if (f == null) actions.send(words) else actions.sendFile(words, f)
-                    draft.clearText(); file = null
+                    draft.clearText(); file = null; doneReplying(); actions.draft("")
                 },
                 contentAlignment = Alignment.Center,
             ) { Icon(Icons.Rounded.ArrowUpward, "Send", tint = if (ready) lamp.onBubble else room.quiet) }

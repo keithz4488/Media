@@ -57,7 +57,7 @@ class NotificationInbox(
             val known = dao.byNotifKey(notifKey)
             if (known != null) {
                 // Apps often post the words first and add the picture once it has loaded.
-                if (known.attachment == null) keepImage(m, notifKey)?.let { dao.update(known.copy(attachment = it)) }
+                if (known.attachment == null && !known.hidden) keepImage(m, notifKey)?.let { dao.update(known.copy(attachment = it)) }
                 continue
             }
             fresh += m

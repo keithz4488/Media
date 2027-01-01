@@ -26,7 +26,7 @@ object Reactions {
     private fun plain(text: String) = text.replace(padding, "").replace(space, " ").trim()
 
     fun write(emoji: String, to: Message, room: Int): String {
-        val text = plain(to.text)
+        val text = plain(Replies.body(to.text))
         if (text.isEmpty()) return "$emoji to a photo"
         return "$emoji to \u201C${if (text.length <= room) text else text.take(room - 1).trimEnd() + "\u2026"}\u201D"
     }
@@ -41,8 +41,9 @@ object Reactions {
 
     private fun about(quote: String?, m: Message): Boolean {
         if (quote == null) return m.attachment != null
-        val text = plain(m.text)
-        return text == quote || (quote.endsWith("\u2026") && quote.length > 8 && text.startsWith(quote.dropLast(1).trimEnd()))
+        return setOf(plain(m.text), plain(Replies.body(m.text))).any { text ->
+            text == quote || (quote.endsWith("\u2026") && quote.length > 8 && text.startsWith(quote.dropLast(1).trimEnd()))
+        }
     }
 
     fun fold(messages: List<Message>): Folded {

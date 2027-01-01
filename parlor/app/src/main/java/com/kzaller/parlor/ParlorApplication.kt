@@ -1,5 +1,6 @@
 package com.kzaller.parlor
 
+import com.kzaller.parlor.notify.ParlorListenerService
 import android.app.Application
 import android.database.ContentObserver
 import android.net.Uri
@@ -27,7 +28,7 @@ import kotlinx.coroutines.launch
 class ParlorApplication : Application(), ImageLoaderFactory {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val prefs by lazy { Prefs(this) }
-    val store by lazy { MessageStore(Room.databaseBuilder(this, ParlorDatabase::class.java, "parlor.db").build()) }
+    val store by lazy { MessageStore(Room.databaseBuilder(this, ParlorDatabase::class.java, "parlor.db").addMigrations(ParlorDatabase.TO_2).build()) }
     val contacts by lazy { Contacts(this) }
     val sms by lazy { SmsSync(this, store, contacts, prefs) }
     val notifications by lazy { NotificationInbox(this, store, sms, prefs, alerts) }
@@ -47,7 +48,7 @@ class ParlorApplication : Application(), ImageLoaderFactory {
         // Makes its channels exist, so Android lets you switch them on.
         alerts
         startTexts()
-        scope.launch(Dispatchers.IO) { files.tidy() }
+        scope.launch(Dispatchers.IO) { files.tidy(); store.wipe() }
     }
 
     /** Safe to call again once permission arrives. */
@@ -74,6 +75,12 @@ class ParlorApplication : Application(), ImageLoaderFactory {
             var tries = 0
             while (!sms.sync() && tries++ < 6) delay(5_000)
         }
+    }
+
+    suspend fun markRead(id: String) {
+        alerts.cancel(id)
+        store.dao.markRead(id, System.currentTimeMillis())
+        if (prefs.clearOriginals.value) notifications.handles.value[id]?.let { ParlorListenerService.dismiss(it.notificationKey) }
     }
 
     suspend fun forgetEverything() {

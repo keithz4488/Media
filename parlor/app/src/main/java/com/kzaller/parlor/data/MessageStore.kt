@@ -29,7 +29,8 @@ class MessageStore(private val db: ParlorDatabase) {
         val joined = (if (now.lastAt > seen.lastAt) now else seen).copy(
             id = seen.id, title = seen.title, isGroup = true, address = group.address, smsThreadId = group.smsThreadId,
             avatar = seen.avatar ?: group.avatar, readAt = maxOf(seen.readAt, now.readAt), pinned = seen.pinned || now.pinned,
-            archived = seen.archived && now.archived,
+            archived = seen.archived && now.archived, nickname = seen.nickname ?: now.nickname,
+            mutedUntil = maxOf(seen.mutedUntil, now.mutedUntil), draft = seen.draft.ifEmpty { now.draft },
         )
         dao.deleteConversation(group.id)
         dao.update(joined)
@@ -56,6 +57,23 @@ class MessageStore(private val db: ParlorDatabase) {
             else c.copy(lastText = m.text.ifEmpty { "Photo" }, lastSender = m.sender, lastFromMe = m.fromMe, lastAt = m.at),
         )
     }
+
+    /** Takes a message out of Textris only; its own app still has it. */
+    suspend fun delete(messageId: Long) = db.withTransaction {
+        val m = dao.message(messageId) ?: return@withTransaction
+        dao.hide(m.id)
+        refreshLast(m.conversationId)
+        wipe()
+    }
+
+    suspend fun deleteChat(id: String) = db.withTransaction {
+        dao.hideAll(id)
+        dao.setDraft(id, "")
+        refreshLast(id)
+        wipe()
+    }
+
+    suspend fun wipe() = dao.wipeHidden(System.currentTimeMillis() - 2 * MATCH_WINDOW_MS)
 
     suspend fun <T> transaction(block: suspend () -> T): T = db.withTransaction { block() }
 

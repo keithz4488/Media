@@ -1,5 +1,10 @@
 package com.kzaller.parlor
 
+import android.content.ClipData
+import androidx.lifecycle.lifecycleScope
+import com.kzaller.parlor.data.Message
+import com.kzaller.parlor.data.Replies
+import kotlinx.coroutines.launch
 import android.Manifest
 import android.app.ActivityOptions
 import android.content.ActivityNotFoundException
@@ -164,7 +169,8 @@ class MainActivity : ComponentActivity() {
         val inboxActions = InboxActions(
             open = vm::open, query = vm::setQuery, showArchived = vm::setShowArchived,
             favorite = { id, on -> vm.setPinned(id, on) }, archive = { id, on -> vm.setArchived(id, on) },
-            markRead = { vm.markRead(it) }, settings = { settings = true },
+            markRead = { vm.markRead(it) }, markUnread = { vm.markUnread(it) }, mute = { id, until -> vm.mute(id, until) },
+            delete = { vm.deleteChat(it) }, settings = { settings = true },
             newText = if (texts && Source.TEXTS in sources) ({
                 launch { pickNumber.launch(Intent(Intent.ACTION_PICK, Phone.CONTENT_URI)) }
             }) else null,
@@ -218,6 +224,11 @@ class MainActivity : ComponentActivity() {
                     sendFile = { text, file -> vm.sendFile(state.conversation, text, file)?.let { launch { startActivity(it) } } }, retry = { vm.retry(it) },
                     openOriginal = { openOriginal(state.conversation) },
                     seen = { vm.markRead(id) }, favorite = { vm.setPinned(id, it) }, loadOlder = vm::loadOlder,
+                    draft = { vm.saveDraft(id, it) }, carried = { vm.carriedTo(id) }, find = { vm.find(id, it) }, reach = { vm.reach(it) },
+                    pictures = { vm.pictures(id) }, targets = { vm.targets(id) }, forward = { to, m -> vm.forward(to, m) },
+                    share = ::share, save = ::saveToGallery, delete = { vm.delete(it) }, mute = { vm.mute(id, it) }, rename = { vm.rename(id, it) },
+                    call = state.conversation.address?.takeIf { state.conversation.source == Source.TEXTS && !state.conversation.isGroup && !isRcsGroup(it) }
+                        ?.let { number -> { launch { startActivity(Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", number, null))) } } },
                 ),
             )
         }
@@ -268,6 +279,26 @@ class MainActivity : ComponentActivity() {
                 }
                 startActivity(packages.firstNotNullOfOrNull { packageManager.getLaunchIntentForPackage(it) } ?: throw ActivityNotFoundException())
             }
+        }
+    }
+
+    /** Android's own share menu, for any app on the phone. */
+    private fun share(m: Message) {
+        lifecycleScope.launch {
+            val a = m.attachment?.let { vm.picture(it) }
+            val words = Replies.body(m.text)
+            val out = Intent(Intent.ACTION_SEND).setType(a?.type ?: "text/plain")
+            if (words.isNotEmpty()) out.putExtra(Intent.EXTRA_TEXT, words)
+            if (a != null) vm.lend(a).let {
+                out.putExtra(Intent.EXTRA_STREAM, it).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION).clipData = ClipData.newRawUri(a.name, it)
+            }
+            this@MainActivity.launch { startActivity(Intent.createChooser(out, null)) }
+        }
+    }
+
+    private fun saveToGallery(address: String) {
+        lifecycleScope.launch {
+            Toast.makeText(this@MainActivity, if (vm.saveToGallery(address)) "Saved to your gallery" else "Could not save that picture", Toast.LENGTH_SHORT).show()
         }
     }
 

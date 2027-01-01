@@ -1,5 +1,8 @@
 package com.kzaller.parlor.notify
 
+import com.kzaller.parlor.data.Replies
+import com.kzaller.parlor.data.muted
+import com.kzaller.parlor.data.name
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -43,13 +46,13 @@ class Alerts(private val context: Context, private val store: MessageStore, priv
     /** Returns true if it is now showing. */
     suspend fun show(chatId: String, canReply: Boolean): Boolean {
         if (!allowed() || watching == chatId) return false
-        val c = store.dao.conversation(chatId) ?: return false
+        val c = store.dao.conversation(chatId)?.takeIf { !it.muted() } ?: return false
         val recent = store.dao.watchMessages(chatId, 6).first().reversed()
         val me = Person.Builder().setName("You").build()
         val style = NotificationCompat.MessagingStyle(me).setGroupConversation(c.isGroup)
-        if (c.isGroup) style.conversationTitle = c.title
+        if (c.isGroup) style.conversationTitle = c.name
         for (m in recent) style.addMessage(
-            m.text.ifEmpty { "Photo" }, m.at, if (m.fromMe) null else Person.Builder().setName(m.sender ?: c.title).build(),
+            Replies.body(m.text).ifEmpty { "Photo" }, m.at, if (m.fromMe) null else Person.Builder().setName(m.sender ?: c.name).build(),
         )
         val n = NotificationCompat.Builder(context, c.source.name)
             .setSmallIcon(R.drawable.ic_alert).setStyle(style).setSubText(c.source.label)
@@ -57,6 +60,10 @@ class Alerts(private val context: Context, private val store: MessageStore, priv
         if (canReply) n.addAction(
             NotificationCompat.Action.Builder(0, "Reply", reply(chatId)).addRemoteInput(RemoteInput.Builder(REPLY).setLabel("Reply").build())
                 .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY).build(),
+        )
+        n.addAction(
+            NotificationCompat.Action.Builder(0, "Mark as read", read(chatId)).setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ)
+                .setShowsUserInterface(false).build(),
         )
         return post(chatId, n)
     }
@@ -89,11 +96,17 @@ class Alerts(private val context: Context, private val store: MessageStore, priv
         PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0),
     )
 
+    private fun read(chatId: String) = PendingIntent.getBroadcast(
+        context, 0, Intent(context, AlertReplyReceiver::class.java).setAction(READ).setData(address(chatId)).putExtra(CHAT, chatId),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+
     private fun address(chatId: String) = Uri.fromParts("parlor", "chat/$chatId", null)
 
     companion object {
         const val CHAT = "chat"
         const val REPLY = "reply"
+        const val READ = "read"
         private const val ID = 1
     }
 }
@@ -101,6 +114,12 @@ class Alerts(private val context: Context, private val store: MessageStore, priv
 class AlertReplyReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val chat = intent.getStringExtra(Alerts.CHAT) ?: return
+        if (intent.action == Alerts.READ) {
+            val app = context.applicationContext as ParlorApplication
+            val pending = goAsync()
+            app.scope.launch { try { app.markRead(chat) } finally { pending.finish() } }
+            return
+        }
         val text = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(Alerts.REPLY)?.toString()?.takeIf { it.isNotBlank() } ?: return
         val app = context.applicationContext as ParlorApplication
         val pending = goAsync()

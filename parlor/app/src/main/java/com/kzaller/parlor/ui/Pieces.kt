@@ -1,5 +1,6 @@
 package com.kzaller.parlor.ui
 
+import com.kzaller.parlor.data.name
 import android.app.Activity
 import android.content.Context
 import android.text.format.DateFormat
@@ -139,7 +140,7 @@ fun Avatar(c: Conversation, size: Dp, modifier: Modifier = Modifier, badge: Bool
         // Without a badge it is sitting on a band of its own colour, and needs to stand off it.
         val fill = if (badge) lerp(room.ground, lamp.bubble, if (room.dark) 0.42f else 0.26f) else room.ground
         Box(Modifier.fillMaxSize().clip(shape).background(fill), contentAlignment = Alignment.Center) {
-            val initials = initials(c.title)
+            val initials = initials(c.name)
             if (initials == null) {
                 Icon(if (c.isGroup) Icons.Rounded.Group else Icons.Rounded.Person, null, Modifier.size(size * 0.46f), tint = room.ink)
             } else {
