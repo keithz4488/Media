@@ -9,7 +9,7 @@ One Android inbox for texts, Messenger, Discord and (switch it on in Settings) T
 | Source | Reading | Replying |
 |---|---|---|
 | SMS / MMS | The phone's own message store, including history | As a normal SMS (one-to-one) |
-| RCS, Messenger, Discord, Teams | Their notifications, from install onwards | Through the notification's own inline reply |
+| RCS, Messenger, Discord, Teams | Their notifications, from install onwards; older Messenger and Discord chats from an export file | Through the notification's own inline reply |
 
 There are no logins. Messenger and Teams offer no usable API for personal chats, and Discord bans
 accounts used through unofficial clients, so Textris only uses what Android already shows you.
@@ -17,13 +17,32 @@ It has no `INTERNET` permission: messages are stored on the phone and cannot be 
 
 What follows from that:
 
-- Chats from apps other than texts start empty and fill up as notifications arrive.
+- Chats from apps other than texts start empty and fill up as notifications arrive, or from an export (below).
 - Muted chats, and messages you read in the original app before it notifies you, do not appear.
 - What you write in the original apps usually does not appear here.
 - You cannot start a new Messenger, Discord or Teams chat from here, only answer one. After a
   restart, an old chat can be answered again once its next message arrives.
 - Group texts can only be answered through the notification.
-- Textris does not notify you itself; the original apps still do.
+- Textris can alert you itself (Settings > Alerts). The original apps must keep notifying, silently if
+  you like: switched off completely, their messages never reach Textris.
+
+## Older messages
+
+Settings > Older messages reads, entirely on the phone, zipped or not:
+
+| File | Holds |
+|---|---|
+| Messenger's download of encrypted chats | Both sides |
+| Facebook's "Export your information", Messages, JSON | Both sides, unencrypted chats |
+| Discord's data package | Only what you wrote; direct chats only |
+| [DiscordChatExporter](https://github.com/Tyrrrz/DiscordChatExporter) JSON | Both sides, but using that tool on your account is against Discord's terms |
+
+Photos in exports show as `[Photo]`. Importing a file twice adds nothing twice.
+
+## Themes
+
+Vapor Arcade (the default), Falling Blocks, Dot Muncher, Space Raid, Pocket Handheld, Hero Quest. Each is
+one `Look` in `ui/Themes.kt`. Dot Muncher and Space Raid are always dark.
 
 ## Installing
 
@@ -39,5 +58,8 @@ Settings > Apps > Textris > three dots > **Allow restricted settings**, then try
 
 - [Haze](https://github.com/chrisbanes/haze) by Chris Banes, the glass blur (Apache 2.0)
 - [Coil](https://github.com/coil-kt/coil), image loading (Apache 2.0)
-- [Pixelify Sans](https://github.com/eifetx/Pixelify-Sans) and [Instrument Sans](https://github.com/Instrument/instrument-sans) (OFL, see `licenses/`)
+- [Retro Grid](https://magicui.design/docs/components/retro-grid) from Magic UI, redrawn for Compose (MIT)
+- [Pixelarticons](https://github.com/halfmage/pixelarticons) by Gerrit Halfmann, the sprites (MIT)
+- [Instrument Sans](https://github.com/Instrument/instrument-sans), Audiowide, Pixelify Sans, Press Start 2P, VT323, Silkscreen and Jersey 10, from [Google Fonts](https://github.com/google/fonts) (OFL, see `licenses/`)
+- [msgvault](https://github.com/kenn-io/msgvault) and [discord-data](https://pypi.org/project/discord-data/), for what the export files look like
 - [Simple Icons](https://simpleicons.org) for the app marks (CC0) and [Material icons](https://github.com/google/material-design-icons) (Apache 2.0)

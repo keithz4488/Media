@@ -18,7 +18,10 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.kzaller.parlor.R
+import com.kzaller.parlor.data.GameTheme
 import com.kzaller.parlor.data.Source
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.Shadow
 
 /** [bubble] is a source's own colour; [light] is the version that reads as text on the background. */
 @Immutable
@@ -40,64 +43,30 @@ data class Room(
     /** For everything at once, when no single source is showing. */
     val home: Lamp,
     val lamps: Map<Source, Lamp>,
+    private val bandFor: Room.(Lamp, home: Boolean) -> Band,
 ) {
     fun lamp(source: Source?): Lamp = if (source == null) home else lamps.getValue(source)
-
-    /** Full colour by day; by night the same colour turned down, so it does not glare. */
-    fun band(source: Source?): Band = lamp(source).let {
-        // Yellow turned down is brown, so the night-time home band stays neutral.
-        if (dark) Band(if (source == null) raised else lerp(ground, it.bubble, 0.34f), ink, it.bubble, it.onBubble)
-        else Band(it.bubble, it.onBubble, it.onBubble, it.bubble)
-    }
+    fun band(source: Source?): Band = bandFor(lamp(source), source == null)
 }
 
-private val Ink = Color(0xFF1D1B20)
-
-private val Night = Room(
-    dark = true,
-    ground = Color(0xFF121216), raised = Color(0xFF24242B), line = Color(0xFF363640),
-    ink = Color(0xFFF6F4FA), quiet = Color(0xFFACA9B8), danger = Color(0xFFFF8A7A),
-    home = Lamp(Color(0xFFFFC93C), Color(0xFFFFC93C), Ink),
-    lamps = mapOf(
-        Source.TEXTS to Lamp(Color(0xFF3DDC97), Color(0xFF3DDC97), Color(0xFF06281A)),
-        Source.MESSENGER to Lamp(Color(0xFF6DADFF), Color(0xFF1A6DF0), Color.White),
-        Source.DISCORD to Lamp(Color(0xFFA0A8FF), Color(0xFF5865F2), Color.White),
-        Source.TEAMS to Lamp(Color(0xFFF08FE4), Color(0xFFB23FA8), Color.White),
-    ),
-)
-
-private val Day = Room(
-    dark = false,
-    ground = Color.White, raised = Color(0xFFF1F0F5), line = Color(0xFFDEDCE6),
-    ink = Ink, quiet = Color(0xFF625F6D), danger = Color(0xFFB3261E),
-    home = Lamp(Color(0xFF7A5600), Color(0xFFFFC93C), Ink),
-    lamps = mapOf(
-        Source.TEXTS to Lamp(Color(0xFF00734A), Color(0xFF3DDC97), Color(0xFF06281A)),
-        Source.MESSENGER to Lamp(Color(0xFF0B5CD6), Color(0xFF1A6DF0), Color.White),
-        Source.DISCORD to Lamp(Color(0xFF4450DC), Color(0xFF5865F2), Color.White),
-        Source.TEAMS to Lamp(Color(0xFF9A2F91), Color(0xFFB23FA8), Color.White),
-    ),
-)
-
-val LocalRoom = staticCompositionLocalOf { Night }
+val LocalLook = staticCompositionLocalOf { GameTheme.VAPOR.look }
+val LocalRoom = staticCompositionLocalOf { GameTheme.VAPOR.look.night }
 
 // Fixed weights cut from the variable originals, so every phone draws them the same.
-private val Display = FontFamily(
-    Font(R.font.pixelify_sans_500, FontWeight(500)),
-    Font(R.font.pixelify_sans_700, FontWeight(700)),
-)
 private val Body = FontFamily(
     Font(R.font.instrument_sans_400, FontWeight(400)),
     Font(R.font.instrument_sans_500, FontWeight(500)),
     Font(R.font.instrument_sans_600, FontWeight(600)),
 )
 
-private val Type = Typography().run {
+private fun typeFor(look: Look) = Typography().run {
+    val display = FontFamily(Font(look.font))
+    fun big(size: Int, line: Int) = TextStyle(fontFamily = display, fontSize = (size * look.scale).sp, lineHeight = (line * look.scale).sp)
     fun TextStyle.body(size: Int, line: Int, weight: Int = 400) =
         copy(fontFamily = Body, fontSize = size.sp, lineHeight = line.sp, fontWeight = FontWeight(weight), letterSpacing = 0.sp)
     Typography(
-        displaySmall = displaySmall.copy(fontFamily = Display, fontWeight = FontWeight(700), fontSize = 36.sp, lineHeight = 40.sp, letterSpacing = 0.sp),
-        headlineSmall = headlineSmall.copy(fontFamily = Display, fontWeight = FontWeight(500), fontSize = 22.sp, lineHeight = 27.sp, letterSpacing = 0.sp),
+        displaySmall = big(36, 40).copy(shadow = look.glow?.let { Shadow(it, blurRadius = 22f) }),
+        headlineSmall = big(22, 27),
         titleMedium = titleMedium.body(17, 22, 600),
         bodyLarge = bodyLarge.body(16, 22),
         bodyMedium = bodyMedium.body(15, 20),
@@ -109,18 +78,20 @@ private val Type = Typography().run {
 }
 
 @Composable
-fun ParlorTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
-    val room = if (dark) Night else Day
+fun ParlorTheme(dark: Boolean = isSystemInDarkTheme(), theme: GameTheme = GameTheme.VAPOR, content: @Composable () -> Unit) {
+    val look = theme.look
+    val room = if (dark) look.night else look.day ?: look.night
     val lamp = room.home
-    val scheme = (if (dark) darkColorScheme() else lightColorScheme()).copy(
-        primary = lamp.light, onPrimary = if (dark) lamp.onBubble else Color.White,
+    val type = remember(look) { typeFor(look) }
+    val scheme = (if (room.dark) darkColorScheme() else lightColorScheme()).copy(
+        primary = lamp.light, onPrimary = if (room.dark) lamp.onBubble else Color.White,
         background = room.ground, onBackground = room.ink,
         surface = room.ground, onSurface = room.ink, onSurfaceVariant = room.quiet,
         surfaceContainerLow = room.raised, surfaceContainer = room.raised, surfaceContainerHigh = room.raised,
         surfaceContainerHighest = room.line, outline = room.quiet, outlineVariant = room.line,
         error = room.danger,
     )
-    MaterialTheme(colorScheme = scheme, typography = Type) {
-        CompositionLocalProvider(LocalRoom provides room, LocalContentColor provides room.ink, content = content)
+    MaterialTheme(colorScheme = scheme, typography = type) {
+        CompositionLocalProvider(LocalRoom provides room, LocalLook provides look, LocalContentColor provides room.ink, content = content)
     }
 }

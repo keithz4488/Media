@@ -33,6 +33,33 @@ class Prefs(context: Context) {
         _clearOriginals.value = on
     }
 
+    private val _alerts = MutableStateFlow(store.getBoolean("alerts", true))
+    /** Whether Textris announces new messages itself. Android's own permission comes first. */
+    val alerts: StateFlow<Boolean> = _alerts
+    fun setAlerts(on: Boolean) {
+        store.edit { putBoolean("alerts", on) }
+        _alerts.value = on
+    }
+
+    private val _hideOriginals = MutableStateFlow(store.getBoolean("hideOriginals", false))
+    /** Whether the original app's notification is put away once ours is showing. */
+    val hideOriginals: StateFlow<Boolean> = _hideOriginals
+    fun setHideOriginals(on: Boolean) {
+        store.edit { putBoolean("hideOriginals", on) }
+        _hideOriginals.value = on
+    }
+
+    private val _theme = MutableStateFlow(GameTheme.entries.firstOrNull { it.name == store.getString("theme", null) } ?: GameTheme.VAPOR)
+    val theme: StateFlow<GameTheme> = _theme
+    fun setTheme(theme: GameTheme) {
+        store.edit { putString("theme", theme.name) }
+        _theme.value = theme
+    }
+
+    /** Who you are in an export file, learned from one that makes it clear: a name or an id. */
+    fun me(source: Source): String? = store.getString("me.${source.name}", null)
+    fun setMe(source: Source, who: String) = store.edit { putString("me.${source.name}", who) }
+
     /** Highest rows already copied from the phone's SMS and MMS stores; -1 before the first import. */
     var lastSmsId: Long
         get() = store.getLong("lastSmsId", -1)

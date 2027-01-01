@@ -5,11 +5,13 @@ import android.database.ContentObserver
 import android.net.Uri
 import androidx.room.Room
 import com.kzaller.parlor.data.Contacts
+import com.kzaller.parlor.data.HistoryImport
 import com.kzaller.parlor.data.MessageStore
 import com.kzaller.parlor.data.ParlorDatabase
 import com.kzaller.parlor.data.Prefs
 import com.kzaller.parlor.data.Sender
 import com.kzaller.parlor.data.SmsSync
+import com.kzaller.parlor.notify.Alerts
 import com.kzaller.parlor.notify.NotificationInbox
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -24,7 +26,9 @@ class ParlorApplication : Application() {
     val store by lazy { MessageStore(Room.databaseBuilder(this, ParlorDatabase::class.java, "parlor.db").build()) }
     val contacts by lazy { Contacts(this) }
     val sms by lazy { SmsSync(this, store, contacts, prefs) }
-    val notifications by lazy { NotificationInbox(this, store, sms, prefs) }
+    val notifications by lazy { NotificationInbox(this, store, sms, prefs, alerts) }
+    val alerts by lazy { Alerts(this, store, prefs) }
+    val history by lazy { HistoryImport(this, store, prefs) }
     val sender by lazy { Sender(this, store, notifications) }
 
     private var observing = false
@@ -32,6 +36,8 @@ class ParlorApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // Makes its channels exist, so Android lets you switch them on.
+        alerts
         startTexts()
     }
 

@@ -23,6 +23,8 @@ import com.github.takahirom.roborazzi.RoborazziTaskType
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.kzaller.parlor.data.Conversation
 import com.kzaller.parlor.data.Delivery
+import com.kzaller.parlor.data.GameTheme
+import com.kzaller.parlor.data.ImportState
 import com.kzaller.parlor.data.InboxRow
 import com.kzaller.parlor.data.Message
 import com.kzaller.parlor.data.Route
@@ -89,8 +91,8 @@ class ScreenshotTest {
     }
 
     @OptIn(ExperimentalRoborazziApi::class)
-    private fun shoot(name: String, dark: Boolean = true, content: @Composable () -> Unit) {
-        compose.setContent { ParlorTheme(dark) { content() } }
+    private fun shoot(name: String, dark: Boolean = true, theme: GameTheme = GameTheme.VAPOR, content: @Composable () -> Unit) {
+        compose.setContent { ParlorTheme(dark, theme) { content() } }
         save(name)
     }
 
@@ -119,14 +121,14 @@ class ScreenshotTest {
     @Test fun readingTheLastUnreadChatClearsTheLine() {
         var rows by mutableStateOf(people)
         compose.setContent { ParlorTheme(true) { InboxScreen(buildInbox(rows, "", false, enabled), InboxActions(newText = {})) } }
-        compose.onNodeWithText("Line clear", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("All caught up", substring = true).assertDoesNotExist()
         compose.mainClock.autoAdvance = false
         compose.runOnUiThread { rows = people.map { it.copy(unread = 0) } }
         repeat(14) { compose.mainClock.advanceTimeBy(100); compose.waitForIdle() }
-        compose.onNodeWithText("Line clear", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("All caught up", substring = true).assertIsDisplayed()
         save("line-clear")
         repeat(20) { compose.mainClock.advanceTimeBy(100); compose.waitForIdle() }
-        compose.onNodeWithText("Line clear", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("All caught up", substring = true).assertDoesNotExist()
     }
     @Test fun inboxEmpty() = shoot("inbox-empty") { InboxScreen(buildInbox(emptyList(), "", false, Source.entries.toSet()), InboxActions(newText = {})) }
     @Test fun chatMessenger() = shoot("chat-messenger") { ChatScreen(chat(Source.MESSENGER, Route.APP_REPLY), ChatActions(back = {})) }
@@ -135,6 +137,23 @@ class ScreenshotTest {
     @Config(qualifiers = "w800dp-h890dp-xhdpi")
     @Test fun welcomeUnfolded() = shoot("welcome-unfolded", dark = false) { SetupScreen(SetupState(true, false, false, enabled, false), SetupActions()) }
     @Test fun welcome() = shoot("welcome") { SetupScreen(SetupState(true, true, false, enabled, false), SetupActions()) }
+
+    @Test fun blocksInbox() = shoot("theme-blocks", dark = false, theme = GameTheme.BLOCKS) { Inbox() }
+    @Test fun blocksChat() = shoot("theme-blocks-chat", dark = false, theme = GameTheme.BLOCKS) { ChatScreen(chat(Source.DISCORD, Route.APP_REPLY), ChatActions(back = {})) }
+    @Test fun mazeInbox() = shoot("theme-maze", dark = true, theme = GameTheme.MAZE) { Inbox() }
+    @Test fun mazeChat() = shoot("theme-maze-chat", dark = true, theme = GameTheme.MAZE) { ChatScreen(chat(Source.DISCORD, Route.APP_REPLY), ChatActions(back = {})) }
+    @Test fun raidInbox() = shoot("theme-raid", dark = true, theme = GameTheme.RAID) { Inbox() }
+    @Test fun raidChat() = shoot("theme-raid-chat", dark = true, theme = GameTheme.RAID) { ChatScreen(chat(Source.DISCORD, Route.APP_REPLY), ChatActions(back = {})) }
+    @Test fun handheldInbox() = shoot("theme-handheld", dark = false, theme = GameTheme.HANDHELD) { Inbox() }
+    @Test fun handheldChat() = shoot("theme-handheld-chat", dark = false, theme = GameTheme.HANDHELD) { ChatScreen(chat(Source.DISCORD, Route.APP_REPLY), ChatActions(back = {})) }
+    @Test fun questInbox() = shoot("theme-quest", dark = true, theme = GameTheme.QUEST) { Inbox() }
+    @Test fun questChat() = shoot("theme-quest-chat", dark = true, theme = GameTheme.QUEST) { ChatScreen(chat(Source.DISCORD, Route.APP_REPLY), ChatActions(back = {})) }
+    @Config(qualifiers = "w400dp-h2300dp-xhdpi")
+    @Test fun settings() = shoot("settings", dark = false) {
+        SetupScreen(SetupState(false, true, true, enabled, false, alertsAllowed = true, history = ImportState.Done(38, 21406, 0, true, false)), SetupActions())
+    }
+    @Config(qualifiers = "w800dp-h890dp-xhdpi")
+    @Test fun settingsUnfolded() = shoot("settings-unfolded", dark = false) { SetupScreen(SetupState(false, true, true, enabled, false), SetupActions()) }
 
     @Config(qualifiers = "w840dp-h720dp-xhdpi")
     @Test fun unfolded() = shoot("unfolded") {

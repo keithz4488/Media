@@ -52,10 +52,15 @@ class ParlorViewModel(application: Application) : AndroidViewModel(application) 
     private val app = application as ParlorApplication
     private val dao = app.store.dao
     val prefs = app.prefs
+    val history = app.history
 
     private val query = MutableStateFlow("")
     private val showArchived = MutableStateFlow(false)
     val openChat = MutableStateFlow<String?>(null)
+
+    init {
+        viewModelScope.launch { app.store.moved.collect { (from, to) -> if (openChat.value == from) openChat.value = to } }
+    }
 
     private val rows: Flow<List<InboxRow>> = query.flatMapLatest {
         if (it.isBlank()) dao.inbox() else dao.search(MessageStore.likePattern(it))
@@ -95,7 +100,13 @@ class ParlorViewModel(application: Application) : AndroidViewModel(application) 
         if (loaded >= depth.value) depth.value += PAGE
     }
 
+    /** The chat on screen needs no alert. */
+    fun watching(id: String?) { app.alerts.watching = id }
+
+    fun importHistory(files: List<android.net.Uri>) = app.scope.launch { app.history.import(files) }
+
     fun markRead(id: String) = viewModelScope.launch {
+        app.alerts.cancel(id)
         dao.markRead(id, System.currentTimeMillis())
         if (prefs.clearOriginals.value) {
             app.notifications.handles.value[id]?.let { ParlorListenerService.dismiss(it.notificationKey) }

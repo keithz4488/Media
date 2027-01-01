@@ -37,8 +37,9 @@ class Sender(private val context: Context, private val store: MessageStore, priv
 
     fun smsAllowed() = context.checkSelfPermission(Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED
 
-    suspend fun send(conversationId: String, text: String) {
-        val c = dao.conversation(conversationId) ?: return
+    /** False when it is already known not to have gone out. */
+    suspend fun send(conversationId: String, text: String): Boolean {
+        val c = dao.conversation(conversationId) ?: return false
         val newest = dao.latestInbound(c.id)
         val route = routeFor(c, inbox.handles.value[c.id], smsAllowed(), newest != null && newest.providerKey == null)
         val id = store.addOutgoing(c.id, text, System.currentTimeMillis())
@@ -53,6 +54,7 @@ class Sender(private val context: Context, private val store: MessageStore, priv
                 if (inbox.reply(c.id, text.trim())) dao.moveDelivery(id, Delivery.SENDING, Delivery.SENT) else dao.markFailed(id)
             Route.NONE -> dao.markFailed(id)
         }
+        return dao.message(id)?.delivery != Delivery.FAILED
     }
 
     suspend fun retry(messageId: Long) {

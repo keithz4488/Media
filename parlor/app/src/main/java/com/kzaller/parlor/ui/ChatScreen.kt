@@ -152,7 +152,7 @@ fun ChatScreen(state: ChatState, actions: ChatActions) {
         Box(
             Modifier.align(Alignment.BottomCenter).onSizeChanged { bottomPx = it.height }
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)).padding(horizontal = 10.dp, vertical = 8.dp)
-                .fillMaxWidth().glass(haze, PixelShape(4, 4.dp)),
+                .fillMaxWidth().glass(haze, gameShape(4, 4.dp)),
         ) {
             if (state.route == Route.NONE) CannotReply(c.source, c.isGroup, actions.openOriginal)
             else Composer(c.id, c.source, state.route, actions.send)
@@ -170,7 +170,7 @@ private fun Bubble(m: Message, source: Source, group: Boolean, joinsOlder: Boole
     val lamp = room.lamp(source)
     val above = if (joinsOlder) 1 else 3
     val below = if (joinsNewer) 1 else 3
-    val shape = if (m.fromMe) PixelShape(3, above, below, 3) else PixelShape(above, 3, 3, below)
+    val shape = if (m.fromMe) gameShape(3, above, below, 3) else gameShape(above, 3, 3, below)
     Column(
         Modifier.fillMaxWidth().padding(top = if (joinsOlder) 3.dp else 12.dp),
         horizontalAlignment = if (m.fromMe) Alignment.End else Alignment.Start,
@@ -196,7 +196,7 @@ private fun Bubble(m: Message, source: Source, group: Boolean, joinsOlder: Boole
         if (m.delivery == Delivery.FAILED) {
             Text(
                 "Not sent. Tap to try again.",
-                Modifier.clip(PixelShape(2, 4.dp)).clickable(role = Role.Button, onClick = onRetry).padding(horizontal = 12.dp, vertical = 14.dp),
+                Modifier.clip(gameShape(2, 4.dp)).clickable(role = Role.Button, onClick = onRetry).padding(horizontal = 12.dp, vertical = 14.dp),
                 style = MaterialTheme.typography.labelMedium, color = room.danger,
             )
         } else if (!joinsNewer) {
@@ -240,7 +240,7 @@ private fun Composer(chatId: String, source: Source, route: Route, onSend: (Stri
         val ready = draft.isNotBlank()
         val fill by animateColorAsState(if (ready) lamp.bubble else room.line, label = "send")
         Box(
-            Modifier.size(48.dp).clip(PixelShape(2, 4.dp)).background(fill).clickable(ready, role = Role.Button) { onSend(draft); draft = "" },
+            Modifier.size(48.dp).clip(gameShape(2, 4.dp)).background(fill).clickable(ready, role = Role.Button) { onSend(draft); draft = "" },
             contentAlignment = Alignment.Center,
         ) { Icon(Icons.Rounded.ArrowUpward, "Send", tint = if (ready) lamp.onBubble else room.quiet) }
     }
@@ -259,7 +259,7 @@ private fun CannotReply(source: Source, group: Boolean, onOpen: () -> Unit) {
             Modifier.weight(1f).padding(end = 12.dp), style = MaterialTheme.typography.bodyMedium, color = LocalRoom.current.quiet,
         )
         Box(
-            Modifier.heightIn(min = 48.dp).clip(PixelShape(2, 4.dp)).background(lamp.bubble).clickable(role = Role.Button, onClick = onOpen).padding(horizontal = 18.dp),
+            Modifier.heightIn(min = 48.dp).clip(gameShape(2, 4.dp)).background(lamp.bubble).clickable(role = Role.Button, onClick = onOpen).padding(horizontal = 18.dp),
             contentAlignment = Alignment.Center,
         ) { Text(if (source == Source.TEXTS) "Open app" else "Open ${source.label}", style = MaterialTheme.typography.labelLarge, color = lamp.onBubble) }
     }

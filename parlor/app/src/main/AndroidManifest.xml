@@ -8,6 +8,7 @@
     <uses-permission android:name="android.permission.READ_SMS" />
     <uses-permission android:name="android.permission.SEND_SMS" />
     <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
 
     <!-- Needed to see whether these are installed, and to open them. -->
@@ -54,5 +55,6 @@
         </service>
 
         <receiver android:name=".data.SmsSentReceiver" android:exported="false" />
+        <receiver android:name=".notify.AlertReplyReceiver" android:exported="false" />
     </application>
 </manifest>

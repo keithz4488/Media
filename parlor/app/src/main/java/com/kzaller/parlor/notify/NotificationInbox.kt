@@ -30,6 +30,7 @@ class NotificationInbox(
     private val store: MessageStore,
     private val sms: SmsSync,
     private val prefs: Prefs,
+    private val alerts: Alerts,
 ) {
     private val dao = store.dao
 
@@ -47,9 +48,11 @@ class NotificationInbox(
         _handles.update { it + (conversation.id to NotificationParser.replyHandle(key, n)) }
         saveAvatar(conversation, parsed.avatar)
 
+        val fresh = mutableListOf<ParsedMessage>()
         for (m in parsed.messages) {
             val notifKey = digest(conversation.id, m.at.toString(), m.sender.orEmpty(), m.text)
             if (dao.byNotifKey(notifKey) != null) continue
+            fresh += m
             store.ingest(
                 Message(
                     conversationId = conversation.id,
@@ -63,12 +66,18 @@ class NotificationInbox(
                 ),
             )
         }
+        // Counted by what this notification added, since a text is often already here by the other route.
+        if (fresh.any { !it.fromMe && System.currentTimeMillis() - it.at < FRESH_MS }) {
+            val shown = alerts.show(conversation.id, handles.value[conversation.id]?.action != null)
+            if (shown && prefs.hideOriginals.value) ParlorListenerService.dismiss(key)
+        }
     }
 
     /** The owning app withdrew its notification, which it does when you read the chat there. */
     suspend fun readElsewhere(key: String) {
         val id = _handles.value.entries.firstOrNull { it.value.notificationKey == key }?.key ?: return
         dao.markRead(id, System.currentTimeMillis())
+        alerts.cancel(id)
     }
 
     private suspend fun conversationFor(source: Source, p: ParsedNotification): Conversation {
@@ -88,6 +97,11 @@ class NotificationInbox(
             if (existing.title == p.title) return existing
             return existing.copy(title = p.title).also { dao.update(it) }
         }
+        // History brought in from a file: matched by the chat's own number, or else by a name only it has.
+        val imported = dao.imported(source)
+        val known = imported.firstOrNull { c -> c.id.substringAfterLast(':').let { it.length >= 15 && it.all(Char::isDigit) && it in p.chatKey } }
+            ?: imported.filter { it.title == p.title }.singleOrNull()
+        if (known != null) return store.adopt(known, id)
         return Conversation(id = id, source = source, title = p.title, isGroup = p.isGroup).also { dao.insert(it) }
     }
 
@@ -132,7 +146,10 @@ class NotificationInbox(
         }
     }
 
+    private companion object { const val FRESH_MS = 5 * 60_000L }
+
     fun clear() {
+        alerts.cancelAll()
         _handles.value = emptyMap()
         File(context.filesDir, "avatars").deleteRecursively()
         File(context.filesDir, "images").deleteRecursively()

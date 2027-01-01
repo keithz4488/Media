@@ -100,6 +100,22 @@ interface ParlorDao {
     @Query("SELECT * FROM conversations WHERE source = :source AND title = :title")
     suspend fun byTitle(source: Source, title: String): List<Conversation>
 
+    /** Chats that came from an export file and have not been seen live yet. */
+    @Query("SELECT * FROM conversations WHERE source = :source AND id LIKE :source || ':import:%'")
+    suspend fun imported(source: Source): List<Conversation>
+
+    @Query("UPDATE conversations SET id = :to WHERE id = :from")
+    suspend fun renameConversation(from: String, to: String)
+
+    @Query("UPDATE messages SET conversationId = :to WHERE conversationId = :from")
+    suspend fun moveMessages(from: String, to: String)
+
+    @Query("SELECT MIN(m.at) FROM messages m JOIN conversations c ON c.id = m.conversationId WHERE c.id = :id AND m.fromMe = 0 AND m.at > c.readAt")
+    suspend fun oldestUnread(id: String): Long?
+
+    @Query("UPDATE conversations SET readAt = MAX(readAt, :at) WHERE id = :id")
+    suspend fun readUpTo(id: String, at: Long)
+
     @Insert suspend fun insert(conversation: Conversation)
     @Update suspend fun update(conversation: Conversation)
 

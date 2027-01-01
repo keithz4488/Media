@@ -42,7 +42,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -53,6 +52,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kzaller.parlor.data.Conversation
 import com.kzaller.parlor.data.Source
+import com.kzaller.parlor.notify.Alerts
 import com.kzaller.parlor.notify.ParlorListenerService
 import com.kzaller.parlor.ui.ChatActions
 import com.kzaller.parlor.ui.ChatScreen
@@ -72,21 +72,45 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        setContent { ParlorTheme { Root() } }
+        openFrom(intent)
+        setContent {
+            val theme by vm.prefs.theme.collectAsStateWithLifecycle()
+            ParlorTheme(theme = theme) { Root() }
+        }
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        openFrom(intent)
+    }
+
+    /** From one of our own alerts. Used once, so turning the phone does not open it again. */
+    private fun openFrom(intent: Intent?) {
+        val chat = intent?.getStringExtra(Alerts.CHAT) ?: return
+        intent.removeExtra(Alerts.CHAT)
+        settings = false
+        vm.open(chat)
+    }
+
+    private var settings by mutableStateOf(false)
 
     @Composable
     private fun Root() {
         val onboarded by vm.prefs.onboarded.collectAsStateWithLifecycle()
         val sources by vm.prefs.sources.collectAsStateWithLifecycle()
         val clearOriginals by vm.prefs.clearOriginals.collectAsStateWithLifecycle()
-        var settings by rememberSaveable { mutableStateOf(false) }
+        val theme by vm.prefs.theme.collectAsStateWithLifecycle()
+        val alerts by vm.prefs.alerts.collectAsStateWithLifecycle()
+        val hideOriginals by vm.prefs.hideOriginals.collectAsStateWithLifecycle()
+        val history by vm.history.state.collectAsStateWithLifecycle()
+        var alertsAllowed by remember { mutableStateOf(alertsAllowed()) }
         var texts by remember { mutableStateOf(textsAllowed()) }
         var notifications by remember { mutableStateOf(notificationsAllowed()) }
         LifecycleResumeEffect(Unit) {
             val had = texts
             texts = textsAllowed()
             notifications = notificationsAllowed()
+            alertsAllowed = alertsAllowed()
             if (texts && !had) vm.permissionsChanged()
             onPauseOrDispose { }
         }
@@ -96,6 +120,12 @@ class MainActivity : ComponentActivity() {
             // Android stops showing the prompt after two refusals; App info is then the only way.
             else if (results.keys.any { results[it] == false && !shouldShowRequestPermissionRationale(it) }) openAppInfo()
         }
+        val askAlerts = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+            alertsAllowed = alertsAllowed()
+            if (ok) vm.prefs.setAlerts(true)
+            else if (Build.VERSION.SDK_INT < 33 || !shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) openAlertSettings()
+        }
+        val pickHistory = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { vm.importHistory(it) }
         val pickNumber = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             result.data?.data?.let(::numberFrom)?.let(vm::startText)
         }
@@ -103,7 +133,7 @@ class MainActivity : ComponentActivity() {
         if (!onboarded || settings) {
             BackHandler(settings) { settings = false }
             SetupScreen(
-                SetupState(!onboarded, texts, notifications, sources, clearOriginals),
+                SetupState(!onboarded, texts, notifications, sources, clearOriginals, theme, alertsAllowed, alerts, hideOriginals, history),
                 SetupActions(
                     done = { if (onboarded) settings = false else vm.prefs.finishOnboarding() },
                     allowTexts = { askTexts.launch(textPermissions) },
@@ -112,6 +142,12 @@ class MainActivity : ComponentActivity() {
                     setSource = vm::setSource,
                     setClearOriginals = vm.prefs::setClearOriginals,
                     forget = { vm.forgetEverything() },
+                    setTheme = vm.prefs::setTheme,
+                    allowAlerts = { if (Build.VERSION.SDK_INT >= 33) askAlerts.launch(Manifest.permission.POST_NOTIFICATIONS) else openAlertSettings() },
+                    setAlerts = vm.prefs::setAlerts,
+                    setHideOriginals = vm.prefs::setHideOriginals,
+                    pickHistory = { launch { pickHistory.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/json", "application/octet-stream")) } },
+                    dismissHistory = { vm.history.dismiss() },
                 ),
             )
             return
@@ -119,6 +155,10 @@ class MainActivity : ComponentActivity() {
 
         val inbox by vm.inbox.collectAsStateWithLifecycle()
         val openId by vm.openChat.collectAsStateWithLifecycle()
+        LifecycleResumeEffect(openId) {
+            vm.watching(openId)
+            onPauseOrDispose { vm.watching(null) }
+        }
         val chat by vm.chat.collectAsStateWithLifecycle()
         val inboxActions = InboxActions(
             open = vm::open, query = vm::setQuery, showArchived = vm::setShowArchived,
@@ -186,6 +226,12 @@ class MainActivity : ComponentActivity() {
     private fun textsAllowed() = textPermissions.all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
 
     private fun notificationsAllowed() = packageName in NotificationManagerCompat.getEnabledListenerPackages(this)
+
+    private fun alertsAllowed() = NotificationManagerCompat.from(this).areNotificationsEnabled()
+
+    private fun openAlertSettings() = launch {
+        startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+    }
 
     private fun openNotificationAccess() {
         val me = ComponentName(this, ParlorListenerService::class.java)

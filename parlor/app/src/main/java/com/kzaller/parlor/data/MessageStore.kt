@@ -1,10 +1,22 @@
 package com.kzaller.parlor.data
 
 import androidx.room.withTransaction
+import kotlinx.coroutines.flow.MutableSharedFlow
 
 /** The one place messages are written, whichever route they arrived by. */
 class MessageStore(private val db: ParlorDatabase) {
     val dao = db.dao()
+
+    /** Chats whose id has changed, old to new, so an open one can be followed. */
+    val moved = MutableSharedFlow<Pair<String, String>>(extraBufferCapacity = 8)
+
+    /** An imported chat has just shown up live: from here on it goes by its live id. */
+    suspend fun adopt(c: Conversation, id: String): Conversation {
+        dao.renameConversation(c.id, id)
+        dao.moveMessages(c.id, id)
+        moved.tryEmit(c.id to id)
+        return c.copy(id = id)
+    }
 
     suspend fun <T> transaction(block: suspend () -> T): T = db.withTransaction { block() }
 

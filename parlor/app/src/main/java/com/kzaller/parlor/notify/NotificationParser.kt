@@ -54,7 +54,7 @@ object NotificationParser {
 
         val messages = if (style != null) {
             val me = style.user
-            style.messages.mapNotNull { m ->
+            (style.historicMessages + style.messages).mapNotNull { m ->
                 val person = m.person
                 // By convention a message with no sender is the phone's owner.
                 val mine = person == null || (me.key != null && person.key == me.key)

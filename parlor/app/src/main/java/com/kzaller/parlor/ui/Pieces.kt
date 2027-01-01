@@ -72,15 +72,18 @@ val Source.mark: Int
 
 /** A band of colour with the page sitting on it as a rounded sheet. */
 @Composable
-fun Banded(band: Band, header: @Composable ColumnScope.() -> Unit, sheet: @Composable BoxScope.() -> Unit) {
+fun Banded(band: Band, sunAt: Float = 0.59f, header: @Composable ColumnScope.() -> Unit, sheet: @Composable BoxScope.() -> Unit) {
     val room = LocalRoom.current
     StatusIcons(dark = band.ink.luminance() < 0.5f)
     Column(Modifier.fillMaxSize().background(band.fill)) {
         CompositionLocalProvider(LocalContentColor provides band.ink) {
-            Column(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)), content = header)
+            Box(Modifier.fillMaxWidth()) {
+                BandArt(band, Modifier.matchParentSize(), sunAt)
+                Column(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)), content = header)
+            }
         }
         Box(
-            Modifier.fillMaxWidth().weight(1f).clip(PixelShape(5, 5, 0, 0, 4.dp)).background(room.ground),
+            Modifier.fillMaxWidth().weight(1f).clip(gameShape(5, 5, 0, 0, 4.dp)).background(room.ground),
             content = sheet,
         )
     }
@@ -105,8 +108,13 @@ fun Modifier.bouncy(source: InteractionSource): Modifier {
 }
 
 /** Everyone keeps the same outline for good, which makes them quicker to spot. */
-private val people = listOf(PixelShape(4, across = 13), PixelShape(2, across = 12), PixelShape(1, across = 9), PixelShape(3, 1, 3, 1, across = 12))
-private fun shapeFor(c: Conversation): Shape = people[Math.floorMod(c.id.hashCode(), people.size)]
+@Composable
+private fun shapeFor(c: Conversation): Shape = when (Math.floorMod(c.id.hashCode(), 4)) {
+    0 -> gameShape(4, across = 13)
+    1 -> gameShape(2, across = 12)
+    2 -> gameShape(1, across = 9)
+    else -> gameShape(3, 1, 3, 1, across = 12)
+}
 
 @Composable
 fun Modifier.glass(haze: HazeState, shape: Shape): Modifier {
@@ -135,14 +143,14 @@ fun Avatar(c: Conversation, size: Dp, modifier: Modifier = Modifier, badge: Bool
             if (initials == null) {
                 Icon(if (c.isGroup) Icons.Rounded.Group else Icons.Rounded.Person, null, Modifier.size(size * 0.46f), tint = room.ink)
             } else {
-                Text(initials, style = MaterialTheme.typography.headlineSmall, fontSize = (size.value * 0.40f).sp, color = room.ink)
+                Text(initials, style = MaterialTheme.typography.headlineSmall, fontSize = (size.value * 0.40f * LocalLook.current.scale).sp, color = room.ink)
             }
             if (c.avatar != null) AsyncImage(c.avatar, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         }
         if (badge) {
             Box(
                 Modifier.align(Alignment.BottomEnd).offset(4.dp, 4.dp).size(size * 0.40f)
-                    .background(room.ground, PixelShape(2, across = 10)).padding(2.5.dp).background(lamp.bubble, PixelShape(2, across = 10)),
+                    .background(room.ground, gameShape(2, across = 10)).padding(2.5.dp).background(lamp.bubble, gameShape(2, across = 10)),
                 contentAlignment = Alignment.Center,
             ) { Icon(painterResource(c.source.mark), null, Modifier.size(size * 0.20f), tint = lamp.onBubble) }
         }
