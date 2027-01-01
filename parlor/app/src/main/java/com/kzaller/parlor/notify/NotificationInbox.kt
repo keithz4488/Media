@@ -1,0 +1,144 @@
+package com.kzaller.parlor.notify
+
+import android.app.Notification
+import android.app.PendingIntent
+import android.app.RemoteInput
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.drawable.Icon
+import android.net.Uri
+import android.os.Bundle
+import android.util.Log
+import androidx.core.graphics.drawable.toBitmap
+import com.kzaller.parlor.data.Conversation
+import com.kzaller.parlor.data.Delivery
+import com.kzaller.parlor.data.Message
+import com.kzaller.parlor.data.MessageStore
+import com.kzaller.parlor.data.Prefs
+import com.kzaller.parlor.data.SmsSync
+import com.kzaller.parlor.data.Source
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
+import java.io.File
+import java.security.MessageDigest
+
+/** Turns other apps' notifications into messages, and remembers how to answer them. */
+class NotificationInbox(
+    private val context: Context,
+    private val store: MessageStore,
+    private val sms: SmsSync,
+    private val prefs: Prefs,
+) {
+    private val dao = store.dao
+
+    /** Android will not let these be saved, so after a restart they refill from what is still showing. */
+    private val _handles = MutableStateFlow<Map<String, ReplyHandle>>(emptyMap())
+    val handles: StateFlow<Map<String, ReplyHandle>> = _handles
+
+    suspend fun receive(key: String, source: Source, n: Notification, postTime: Long) {
+        if (source !in prefs.sources.value) return
+        val parsed = NotificationParser.parse(n, source, postTime) ?: return
+        // Let the phone's own copy land first so a text joins its existing thread.
+        if (source == Source.TEXTS) sms.sync()
+
+        val conversation = store.transaction { conversationFor(source, parsed) }
+        _handles.update { it + (conversation.id to NotificationParser.replyHandle(key, n)) }
+        saveAvatar(conversation, parsed.avatar)
+
+        for (m in parsed.messages) {
+            val notifKey = digest(conversation.id, m.at.toString(), m.sender.orEmpty(), m.text)
+            if (dao.byNotifKey(notifKey) != null) continue
+            store.ingest(
+                Message(
+                    conversationId = conversation.id,
+                    sender = m.sender,
+                    text = m.text.ifBlank { "" },
+                    at = m.at,
+                    fromMe = m.fromMe,
+                    delivery = if (m.fromMe) Delivery.SENT else Delivery.RECEIVED,
+                    attachment = m.image?.let { copyImage(it, notifKey) },
+                    notifKey = notifKey,
+                ),
+            )
+        }
+    }
+
+    /** The owning app withdrew its notification, which it does when you read the chat there. */
+    suspend fun readElsewhere(key: String) {
+        val id = _handles.value.entries.firstOrNull { it.value.notificationKey == key }?.key ?: return
+        dao.markRead(id, System.currentTimeMillis())
+    }
+
+    private suspend fun conversationFor(source: Source, p: ParsedNotification): Conversation {
+        if (source == Source.TEXTS) {
+            val sameName = dao.byTitle(source, p.title)
+            val last = p.messages.last()
+            // Two threads can share a name; pick the one that already holds this very message.
+            sameName.firstOrNull { c ->
+                val w = MessageStore.MATCH_WINDOW_MS
+                dao.claimForNotif(c.id, last.fromMe, last.text.trim(), last.at, last.at - w, last.at + w) != null
+            }?.let { return it }
+            sameName.singleOrNull()?.let { return it }
+        }
+        val id = "$source:chat:${p.chatKey}"
+        val existing = dao.conversation(id)
+        if (existing != null) {
+            if (existing.title == p.title) return existing
+            return existing.copy(title = p.title).also { dao.update(it) }
+        }
+        return Conversation(id = id, source = source, title = p.title, isGroup = p.isGroup).also { dao.insert(it) }
+    }
+
+    private suspend fun saveAvatar(c: Conversation, icon: Icon?) {
+        if (icon == null || c.avatar?.startsWith("content:") == true) return
+        runCatching {
+            val bitmap = icon.loadDrawable(context)?.toBitmap(192, 192) ?: return
+            val bytes = java.io.ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+            // Named by content, so a changed picture gets a new address and is not served from cache.
+            val name = digest(c.id) + "-" + digest(bytes) + ".png"
+            val dir = File(context.filesDir, "avatars").apply { mkdirs() }
+            val file = File(dir, name)
+            if (file.exists() && c.avatar != null) return
+            file.writeBytes(bytes)
+            dir.listFiles { f -> f.name.startsWith(digest(c.id) + "-") && f.name != name }?.forEach { it.delete() }
+            dao.conversation(c.id)?.let { dao.update(it.copy(avatar = Uri.fromFile(file).toString())) }
+        }.onFailure { Log.w("Parlor", "Could not keep a chat picture", it) }
+    }
+
+    /** Our access to the picture ends with the notification, so take a copy. */
+    private fun copyImage(uri: Uri, name: String): String? = runCatching {
+        val file = File(File(context.filesDir, "images").apply { mkdirs() }, name)
+        context.contentResolver.openInputStream(uri)!!.use { input -> file.outputStream().use { input.copyTo(it) } }
+        Uri.fromFile(file).toString()
+    }.getOrNull()
+
+    /** Types [text] into the original app's own inline reply. Returns false if it is no longer possible. */
+    fun reply(conversationId: String, text: String): Boolean {
+        val handle = _handles.value[conversationId] ?: return false
+        val action = handle.action ?: return false
+        val intent = Intent().addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
+        val results = Bundle()
+        handle.inputs.filter { it.allowFreeFormInput }.forEach { results.putCharSequence(it.resultKey, text) }
+        RemoteInput.addResultsToIntent(handle.inputs, intent, results)
+        RemoteInput.setResultsSource(intent, RemoteInput.SOURCE_FREE_FORM_INPUT)
+        return try {
+            action.send(context, 0, intent)
+            true
+        } catch (e: PendingIntent.CanceledException) {
+            _handles.update { it - conversationId }
+            false
+        }
+    }
+
+    fun clear() {
+        _handles.value = emptyMap()
+        File(context.filesDir, "avatars").deleteRecursively()
+        File(context.filesDir, "images").deleteRecursively()
+    }
+
+    private fun digest(vararg parts: String) = digest(parts.joinToString("\u0000").toByteArray())
+    private fun digest(bytes: ByteArray) =
+        MessageDigest.getInstance("SHA-256").digest(bytes).take(16).joinToString("") { "%02x".format(it) }
+}

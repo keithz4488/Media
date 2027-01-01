@@ -1,0 +1,94 @@
+package com.kzaller.parlor.data
+
+import android.Manifest
+import android.app.Activity
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.telephony.SmsManager
+import android.util.Log
+import com.kzaller.parlor.ParlorApplication
+import com.kzaller.parlor.notify.NotificationInbox
+import com.kzaller.parlor.notify.ReplyHandle
+import kotlinx.coroutines.launch
+
+enum class Route { SMS, APP_REPLY, NONE }
+
+/**
+ * Which way a reply can go. One-to-one texts go out as SMS, except a chat whose newest message only
+ * ever appeared as a notification: that is RCS, and answering in the original app keeps it RCS.
+ */
+fun routeFor(c: Conversation, handle: ReplyHandle?, smsAllowed: Boolean, newestIsRcs: Boolean): Route {
+    val canReply = handle?.action != null
+    val canSms = c.source == Source.TEXTS && !c.isGroup && c.address != null && smsAllowed
+    return when {
+        canSms && !(newestIsRcs && canReply) -> Route.SMS
+        canReply -> Route.APP_REPLY
+        else -> Route.NONE
+    }
+}
+
+class Sender(private val context: Context, private val store: MessageStore, private val inbox: NotificationInbox) {
+    private val dao = store.dao
+
+    fun smsAllowed() = context.checkSelfPermission(Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED
+
+    suspend fun send(conversationId: String, text: String) {
+        val c = dao.conversation(conversationId) ?: return
+        val newest = dao.latestInbound(c.id)
+        val route = routeFor(c, inbox.handles.value[c.id], smsAllowed(), newest != null && newest.providerKey == null)
+        val id = store.addOutgoing(c.id, text, System.currentTimeMillis())
+        when (route) {
+            Route.SMS -> try {
+                sendSms(id, c.address!!, text.trim())
+            } catch (e: Exception) {
+                Log.w("Parlor", "Text not sent", e)
+                dao.markFailed(id)
+            }
+            Route.APP_REPLY ->
+                if (inbox.reply(c.id, text.trim())) dao.moveDelivery(id, Delivery.SENDING, Delivery.SENT) else dao.markFailed(id)
+            Route.NONE -> dao.markFailed(id)
+        }
+    }
+
+    suspend fun retry(messageId: Long) {
+        val m = dao.message(messageId)?.takeIf { it.delivery == Delivery.FAILED } ?: return
+        dao.deleteMessage(messageId)
+        send(m.conversationId, m.text)
+    }
+
+    private fun sendSms(id: Long, address: String, text: String) {
+        val sms = if (Build.VERSION.SDK_INT >= 31) context.getSystemService(SmsManager::class.java)
+        else @Suppress("DEPRECATION") SmsManager.getDefault()
+        val parts = sms.divideMessage(text)
+        val sent = ArrayList(parts.indices.map { part ->
+            val intent = Intent(context, SmsSentReceiver::class.java)
+                .setData(Uri.parse("parlor://sent/$id/$part"))
+                .putExtra("last", part == parts.lastIndex)
+            PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_ONE_SHOT)
+        })
+        sms.sendMultipartTextMessage(address, null, parts, sent, null)
+    }
+}
+
+class SmsSentReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val id = intent.data?.pathSegments?.firstOrNull()?.toLongOrNull() ?: return
+        val ok = resultCode == Activity.RESULT_OK
+        val last = intent.getBooleanExtra("last", true)
+        val app = context.applicationContext as ParlorApplication
+        val pending = goAsync()
+        app.scope.launch {
+            try {
+                if (!ok) app.store.dao.markFailed(id)
+                else if (last) app.store.dao.moveDelivery(id, Delivery.SENDING, Delivery.SENT)
+            } finally {
+                pending.finish()
+            }
+        }
+    }
+}

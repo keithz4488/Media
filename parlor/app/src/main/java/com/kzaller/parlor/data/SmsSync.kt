@@ -1,0 +1,226 @@
+package com.kzaller.parlor.data
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.Telephony
+import android.util.Log
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+/**
+ * Copies SMS and MMS out of the phone's own message store. Read-only: your normal texting app
+ * stays the default and keeps working exactly as before.
+ */
+class SmsSync(
+    private val context: Context,
+    private val store: MessageStore,
+    private val contacts: Contacts,
+    private val prefs: Prefs,
+) {
+    private val dao = store.dao
+    private val lock = Mutex()
+    private var namesChecked = false
+
+    fun permitted() = context.checkSelfPermission(Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED
+
+    fun recheckNames() {
+        contacts.forget()
+        namesChecked = false
+    }
+
+    /** Returns false if an MMS was still being written and another pass is needed shortly. */
+    suspend fun sync(): Boolean = withContext(Dispatchers.IO) {
+        if (!permitted() || Source.TEXTS !in prefs.sources.value) return@withContext true
+        lock.withLock {
+            try {
+                val firstTime = prefs.lastSmsId < 0
+                if (!namesChecked) {
+                    refreshNames()
+                    namesChecked = true
+                }
+                val recipients = lazy { loadRecipients() }
+                val (lastSms, lastMms, complete) = store.transaction {
+                    val sms = importSms(recipients)
+                    val (mms, done) = importMms(recipients)
+                    if (firstTime) dao.markSourceRead(Source.TEXTS, System.currentTimeMillis())
+                    Triple(sms, mms, done)
+                }
+                prefs.lastSmsId = lastSms
+                prefs.lastMmsId = lastMms
+                complete
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                // Some manufacturers' stores are missing columns; keep the app usable regardless.
+                Log.w("Parlor", "Could not read texts", e)
+                true
+            }
+        }
+    }
+
+    /** Finds or starts the chat for a phone number. Returns its id. */
+    suspend fun open(number: String): String? = withContext(Dispatchers.IO) {
+        if (!permitted()) return@withContext null
+        lock.withLock {
+            runCatching {
+                val thread = Telephony.Threads.getOrCreateThreadId(context, number)
+                store.transaction { conversationFor(thread, lazy { emptyMap() }, number) }?.id
+            }.getOrNull()
+        }
+    }
+
+    private suspend fun importSms(recipients: Lazy<Map<Long, List<String>>>): Long {
+        val after = prefs.lastSmsId
+        var highest = maxOf(after, 0)
+        val columns = arrayOf("_id", "thread_id", "address", "body", "date", "type")
+        context.contentResolver.query(Telephony.Sms.CONTENT_URI, columns, "_id > ?", arrayOf("$after"), "_id DESC")?.use { c ->
+            var count = 0
+            while (c.moveToNext() && count++ < IMPORT_LIMIT) {
+                val id = c.getLong(0)
+                highest = maxOf(highest, id)
+                val type = c.getInt(5)
+                if (type == Telephony.Sms.MESSAGE_TYPE_DRAFT) continue
+                val address = c.getString(2)
+                val conversation = conversationFor(c.getLong(1), recipients, address) ?: continue
+                val mine = type != Telephony.Sms.MESSAGE_TYPE_INBOX
+                store.ingest(
+                    Message(
+                        conversationId = conversation.id,
+                        sender = if (!mine && address != null) contacts.lookup(address).name else null,
+                        text = c.getString(3).orEmpty(),
+                        at = c.getLong(4),
+                        fromMe = mine,
+                        delivery = when {
+                            !mine -> Delivery.RECEIVED
+                            type == Telephony.Sms.MESSAGE_TYPE_FAILED -> Delivery.FAILED
+                            else -> Delivery.SENT
+                        },
+                        providerKey = "sms:$id",
+                    ),
+                )
+            }
+        }
+        return highest
+    }
+
+    private suspend fun importMms(recipients: Lazy<Map<Long, List<String>>>): Pair<Long, Boolean> {
+        val after = prefs.lastMmsId
+        var highest = maxOf(after, 0)
+        var stillArriving = Long.MAX_VALUE
+        // 128 = sent, 132 = downloaded. Anything else is a "you have a picture" stub.
+        val where = "_id > ? AND m_type IN (128, 132) AND msg_box != ${Telephony.Mms.MESSAGE_BOX_DRAFTS}"
+        val columns = arrayOf("_id", "thread_id", "date", "msg_box")
+        context.contentResolver.query(Telephony.Mms.CONTENT_URI, columns, where, arrayOf("$after"), "_id DESC")?.use { c ->
+            var count = 0
+            while (c.moveToNext() && count++ < IMPORT_LIMIT / 4) {
+                val id = c.getLong(0)
+                highest = maxOf(highest, id)
+                val at = c.getLong(2) * 1000 // MMS dates are in seconds
+                val mine = c.getInt(3) != Telephony.Mms.MESSAGE_BOX_INBOX
+                val (text, image) = readParts(id)
+                if (text.isBlank() && image == null) {
+                    if (System.currentTimeMillis() - at < 60_000) stillArriving = minOf(stillArriving, id)
+                    continue
+                }
+                val from = if (mine) null else senderOf(id)
+                val conversation = conversationFor(c.getLong(1), recipients, from) ?: continue
+                store.ingest(
+                    Message(
+                        conversationId = conversation.id,
+                        sender = from?.let { contacts.lookup(it).name },
+                        text = text,
+                        at = at,
+                        fromMe = mine,
+                        delivery = if (mine) Delivery.SENT else Delivery.RECEIVED,
+                        attachment = image,
+                        providerKey = "mms:$id",
+                    ),
+                )
+            }
+        }
+        // Stop just short of a half-written message so the next pass looks at it again.
+        val complete = stillArriving == Long.MAX_VALUE
+        return (if (complete) highest else minOf(highest, stillArriving - 1)) to complete
+    }
+
+    private fun readParts(id: Long): Pair<String, String?> {
+        val text = StringBuilder()
+        var image: String? = null
+        context.contentResolver.query(
+            Uri.parse("content://mms/part"), arrayOf("_id", "ct", "text"), "mid = ?", arrayOf("$id"), null,
+        )?.use { c ->
+            while (c.moveToNext()) {
+                val type = c.getString(1).orEmpty()
+                if (type == "text/plain") {
+                    c.getString(2)?.takeIf { it.isNotBlank() }?.let { text.append(if (text.isEmpty()) it else "\n$it") }
+                } else if (type.startsWith("image/") && image == null) {
+                    image = "content://mms/part/${c.getLong(0)}"
+                } else if (type.startsWith("video/") || type.startsWith("audio/")) {
+                    text.append(if (text.isEmpty()) "" else "\n").append(if (type.startsWith("video/")) "[Video]" else "[Audio]")
+                }
+            }
+        }
+        return text.toString() to image
+    }
+
+    /** 137 is the PDU header for "From". */
+    private fun senderOf(id: Long): String? = context.contentResolver.query(
+        Uri.parse("content://mms/$id/addr"), arrayOf("address"), "type = 137", null, null,
+    )?.use { c -> if (c.moveToFirst()) c.getString(0)?.takeIf { it != "insert-address-token" } else null }
+
+    private suspend fun conversationFor(threadId: Long, recipients: Lazy<Map<Long, List<String>>>, fallback: String?): Conversation? {
+        dao.byThread(threadId)?.let { return it }
+        val people = recipients.value[threadId]?.takeIf { it.isNotEmpty() } ?: listOfNotNull(fallback)
+        if (people.isEmpty()) return null
+        val title = titleFor(people)
+        val single = people.singleOrNull()
+        val photo = single?.let { contacts.lookup(it).photo }
+        // A notification may have opened this chat before the phone stored the message.
+        val waiting = dao.byTitle(Source.TEXTS, title).singleOrNull()?.takeIf { it.smsThreadId == null }
+        if (waiting != null) {
+            val adopted = waiting.copy(smsThreadId = threadId, address = single, isGroup = single == null, avatar = photo ?: waiting.avatar)
+            dao.update(adopted)
+            return adopted
+        }
+        return Conversation(
+            id = "TEXTS:thread:$threadId", source = Source.TEXTS, title = title, isGroup = single == null,
+            address = single, smsThreadId = threadId, avatar = photo,
+        ).also { dao.insert(it) }
+    }
+
+    private fun titleFor(people: List<String>) = people.joinToString(", ") { contacts.lookup(it).name }
+
+    /** Picks up renamed contacts and new photos. */
+    private suspend fun refreshNames() {
+        for (c in dao.smsConversations()) {
+            val address = c.address ?: continue
+            val contact = contacts.lookup(address)
+            if (contact.name != c.title || contact.photo != c.avatar) {
+                dao.update(c.copy(title = contact.name, avatar = contact.photo ?: c.avatar))
+            }
+        }
+    }
+
+    private fun loadRecipients(): Map<Long, List<String>> {
+        val resolver = context.contentResolver
+        val addresses = HashMap<String, String>()
+        resolver.query(Uri.parse("content://mms-sms/canonical-addresses"), arrayOf("_id", "address"), null, null, null)?.use { c ->
+            while (c.moveToNext()) addresses[c.getString(0)] = c.getString(1).orEmpty()
+        }
+        val threads = HashMap<Long, List<String>>()
+        resolver.query(Uri.parse("content://mms-sms/conversations?simple=true"), arrayOf("_id", "recipient_ids"), null, null, null)?.use { c ->
+            while (c.moveToNext()) {
+                threads[c.getLong(0)] = c.getString(1).orEmpty().split(' ')
+                    .mapNotNull { addresses[it]?.takeIf(String::isNotBlank) }
+            }
+        }
+        return threads
+    }
+
+    private companion object {
+        const val IMPORT_LIMIT = 4000
+    }
+}

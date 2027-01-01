@@ -1,0 +1,108 @@
+package com.kzaller.parlor
+
+import android.app.Application
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.unit.dp
+import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
+import com.github.takahirom.roborazzi.RoborazziOptions
+import com.github.takahirom.roborazzi.RoborazziTaskType
+import com.github.takahirom.roborazzi.captureRoboImage
+import com.kzaller.parlor.data.Conversation
+import com.kzaller.parlor.data.Delivery
+import com.kzaller.parlor.data.InboxRow
+import com.kzaller.parlor.data.Message
+import com.kzaller.parlor.data.Route
+import com.kzaller.parlor.data.Source
+import com.kzaller.parlor.ui.ChatActions
+import com.kzaller.parlor.ui.ChatScreen
+import com.kzaller.parlor.ui.ChatState
+import com.kzaller.parlor.ui.InboxActions
+import com.kzaller.parlor.ui.InboxScreen
+import com.kzaller.parlor.ui.ParlorTheme
+import com.kzaller.parlor.ui.SetupActions
+import com.kzaller.parlor.ui.SetupScreen
+import com.kzaller.parlor.ui.SetupState
+import com.kzaller.parlor.ui.buildInbox
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/** Draws the real screens with made-up people, into build/screens. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(application = Application::class, qualifiers = "w400dp-h860dp-xhdpi")
+class ScreenshotTest {
+    @get:Rule val compose = createComposeRule()
+    private val now = System.currentTimeMillis()
+    private fun ago(minutes: Int) = now - minutes * 60_000L
+
+    private fun row(id: String, s: Source, name: String, text: String, minutes: Int, unread: Int = 0, pinned: Boolean = false, group: Boolean = false, from: String? = null, mine: Boolean = false) =
+        InboxRow(Conversation(id, s, name, group, lastText = text, lastAt = ago(minutes), lastSender = from, lastFromMe = mine, pinned = pinned), unread)
+
+    private val people = listOf(
+        row("1", Source.TEXTS, "Nora Whitfield", "", 5, 1, pinned = true),
+        row("2", Source.DISCORD, "Jules", "", 9, pinned = true),
+        row("3", Source.MESSENGER, "Family", "", 9, 2, pinned = true, group = true),
+        row("4", Source.TEXTS, "Theo Marsh", "", 9, pinned = true),
+        row("5", Source.MESSENGER, "Priya Raman", "Found the charger, it was in the blue bag the whole time", 3, 2),
+        row("6", Source.DISCORD, "Saturday raid", "who's tanking this week", 14, 5, group = true, from = "Ozzie"),
+        row("7", Source.TEXTS, "Marcus Bell", "Sounds good, see you at 6", 52, mine = true),
+        row("8", Source.TEXTS, "(555) 010-0142", "Your table for 4 is confirmed for Friday at 7:30 PM", 200),
+        row("9", Source.DISCORD, "Wren", "that soundtrack is unreal", 1500),
+        row("10", Source.MESSENGER, "Book club", "Chapter 12 by Thursday?", 2900, group = true, from = "Helen"),
+        row("11", Source.TEXTS, "Dr. Alvarez Office", "Reply C to confirm your visit", 9000),
+        row("12", Source.MESSENGER, "Sofia Lindqvist", "Happy birthday!", 30000, mine = true),
+    )
+    private val enabled = setOf(Source.TEXTS, Source.MESSENGER, Source.DISCORD)
+
+    private fun chat(s: Source, route: Route): ChatState {
+        fun m(id: Long, text: String, minutes: Int, mine: Boolean = false, d: Delivery = if (mine) Delivery.SENT else Delivery.RECEIVED) =
+            Message(id, "x", if (mine) null else "Priya Raman", text, ago(minutes), mine, d)
+        return ChatState(
+            Conversation("x", s, "Priya Raman", lastAt = now),
+            listOf(
+                m(9, "Perfect", 1, true, if (route == Route.SMS) Delivery.FAILED else Delivery.SENT),
+                m(8, "Found the charger, it was in the blue bag the whole time", 3), m(7, "ok crisis over", 4),
+                m(6, "Check under the seat too", 31, true), m(5, "Probably! I'll look when I get home", 32, true),
+                m(4, "Did I leave my charger in your car?", 40), m(3, "The place is called Lantern, menu is at example.com/menu", 1500),
+                m(2, "Yes please, somewhere with outdoor seating", 1502, true), m(1, "Dinner Thursday?", 1510),
+            ),
+            route,
+        )
+    }
+
+    @OptIn(ExperimentalRoborazziApi::class)
+    private fun shoot(name: String, dark: Boolean = true, content: @Composable () -> Unit) {
+        compose.setContent { ParlorTheme(dark) { content() } }
+        compose.onRoot().captureRoboImage("build/screens/$name.png", roborazziOptions = RoborazziOptions(taskType = RoborazziTaskType.Record))
+    }
+
+    @Composable private fun Inbox(filter: Source? = null) = InboxScreen(buildInbox(people, filter, "", false, enabled), InboxActions(newText = {}))
+
+    @Test fun inboxDark() = shoot("inbox-dark") { Inbox() }
+    @Test fun inboxLight() = shoot("inbox-light", dark = false) { Inbox() }
+    @Test fun inboxDiscord() = shoot("inbox-discord") { Inbox(Source.DISCORD) }
+    @Test fun inboxEmpty() = shoot("inbox-empty") { InboxScreen(buildInbox(emptyList(), null, "", false, Source.entries.toSet()), InboxActions(newText = {})) }
+    @Test fun chatMessenger() = shoot("chat-messenger") { ChatScreen(chat(Source.MESSENGER, Route.APP_REPLY), ChatActions(back = {})) }
+    @Test fun chatTextLight() = shoot("chat-text-light", dark = false) { ChatScreen(chat(Source.TEXTS, Route.SMS), ChatActions(back = {})) }
+    @Test fun chatNoReply() = shoot("chat-noreply") { ChatScreen(chat(Source.DISCORD, Route.NONE), ChatActions(back = {})) }
+    @Test fun welcome() = shoot("welcome") { SetupScreen(SetupState(true, true, false, enabled, false), SetupActions()) }
+
+    @Config(qualifiers = "w840dp-h720dp-xhdpi")
+    @Test fun unfolded() = shoot("unfolded") {
+        Row {
+            Box(Modifier.width(380.dp).fillMaxHeight()) { InboxScreen(buildInbox(people, null, "", false, enabled), InboxActions(newText = {}), "5") }
+            Box(Modifier.weight(1f)) { ChatScreen(chat(Source.MESSENGER, Route.APP_REPLY), ChatActions()) }
+        }
+    }
+}

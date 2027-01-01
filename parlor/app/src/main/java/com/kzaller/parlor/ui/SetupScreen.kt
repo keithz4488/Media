@@ -1,0 +1,180 @@
+package com.kzaller.parlor.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import com.kzaller.parlor.data.Source
+
+data class SetupState(
+    val welcome: Boolean,
+    val textsAllowed: Boolean,
+    val notificationsAllowed: Boolean,
+    val sources: Set<Source>,
+    val clearOriginals: Boolean,
+)
+
+class SetupActions(
+    val done: () -> Unit = {},
+    val allowTexts: () -> Unit = {},
+    val allowNotifications: () -> Unit = {},
+    val appInfo: () -> Unit = {},
+    val setSource: (Source, Boolean) -> Unit = { _, _ -> },
+    val setClearOriginals: (Boolean) -> Unit = {},
+    val forget: () -> Unit = {},
+)
+
+/** First run and Settings are the same page, so what you set up is always where you left it. */
+@Composable
+fun SetupScreen(state: SetupState, actions: SetupActions) {
+    val room = LocalRoom.current
+    var confirmForget by remember { mutableStateOf(false) }
+    LitRoom(null) {
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).windowInsetsPadding(WindowInsets.safeDrawing).padding(bottom = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Column(Modifier.widthIn(max = 560.dp).padding(horizontal = 20.dp)) {
+                if (!state.welcome) {
+                    IconButton(actions.done, Modifier.padding(top = 4.dp)) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
+                } else Spacer(Modifier.height(48.dp))
+                Text(if (state.welcome) "Everyone in one room" else "Settings", Modifier.semantics { heading() }, style = MaterialTheme.typography.displaySmall)
+                if (state.welcome) Text(
+                    "Parlor gathers your texts, Messenger and Discord into one inbox. It has no internet access, so your messages stay on this phone.",
+                    Modifier.padding(top = 12.dp), style = MaterialTheme.typography.bodyLarge, color = room.quiet,
+                )
+
+                Section("Connect")
+                Access("Texts and contacts", "Reads your text history, and sends replies as normal texts.", state.textsAllowed, actions.allowTexts)
+                Access("Notification access", "How Messenger, Discord, Teams and RCS chats get here, and how replies go back.", state.notificationsAllowed, actions.allowNotifications)
+                if (!state.textsAllowed || !state.notificationsAllowed) Column(Modifier.padding(top = 10.dp)) {
+                    Text(
+                        "Switch greyed out, or \"Restricted setting\"? Android does this to apps installed outside the Play Store. Open App info, tap the three dots, choose Allow restricted settings, then try again.",
+                        style = MaterialTheme.typography.bodyMedium, color = room.quiet,
+                    )
+                    TextButton(actions.appInfo, contentPadding = PaddingValues(vertical = 12.dp)) { Text("Open App info") }
+                }
+
+                Section("Show messages from")
+                for (s in Source.entries) Toggle(s.label, null, s in state.sources, s) { actions.setSource(s, it) }
+
+                if (!state.welcome) {
+                    Section("Behaviour")
+                    Toggle(
+                        "Clear the original notification", "When you read a chat here. Replying may stop working sooner for cleared chats.",
+                        state.clearOriginals, null, actions.setClearOriginals,
+                    )
+                    Section("Storage")
+                    Text(
+                        "Clear saved messages",
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable { confirmForget = true }.padding(vertical = 16.dp),
+                        style = MaterialTheme.typography.titleMedium, color = room.danger,
+                    )
+                } else {
+                    Spacer(Modifier.height(28.dp))
+                    Pill("Open my inbox", Modifier.fillMaxWidth(), actions.done)
+                }
+            }
+        }
+    }
+    if (confirmForget) AlertDialog(
+        onDismissRequest = { confirmForget = false },
+        title = { Text("Clear saved messages?") },
+        text = { Text("Messenger, Discord and Teams history kept in Parlor is deleted for good, along with pins. Texts are copied in again from your phone. Nothing changes in the original apps.") },
+        confirmButton = { TextButton({ confirmForget = false; actions.forget() }) { Text("Clear messages", color = room.danger) } },
+        dismissButton = { TextButton({ confirmForget = false }) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun Section(title: String) =
+    Text(title, Modifier.padding(top = 34.dp, bottom = 6.dp).semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
+
+@Composable
+private fun Access(title: String, body: String, allowed: Boolean, onAllow: () -> Unit) {
+    val room = LocalRoom.current
+    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(end = 16.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(body, style = MaterialTheme.typography.bodyMedium, color = room.quiet)
+        }
+        if (allowed) Icon(Icons.Rounded.CheckCircle, "Allowed", Modifier.padding(end = 12.dp).size(28.dp), tint = room.lamp(Source.TEXTS).light)
+        else Pill("Allow", onClick = onAllow)
+    }
+}
+
+@Composable
+private fun Pill(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val lamp = LocalRoom.current.lamp(Source.TEXTS)
+    Box(
+        modifier.heightIn(min = 48.dp).clip(CircleShape).background(lamp.bubble).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 22.dp),
+        contentAlignment = Alignment.Center,
+    ) { Text(label, style = MaterialTheme.typography.labelLarge, color = lamp.onBubble) }
+}
+
+@Composable
+private fun Toggle(title: String, body: String?, on: Boolean, source: Source?, onChange: (Boolean) -> Unit) {
+    val room = LocalRoom.current
+    val lamp = room.lamp(source)
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).toggleable(on, role = Role.Switch, onValueChange = onChange).padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (source != null) Box(Modifier.padding(end = 14.dp).size(36.dp).background(lamp.bubble, RoundedCornerShape(percent = 36)), contentAlignment = Alignment.Center) {
+            Icon(painterResource(source.mark), null, Modifier.size(19.dp), tint = lamp.onBubble)
+        }
+        Column(Modifier.weight(1f).padding(end = 16.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            if (body != null) Text(body, style = MaterialTheme.typography.bodyMedium, color = room.quiet)
+        }
+        Switch(
+            on, null,
+            colors = SwitchDefaults.colors(
+                checkedTrackColor = lamp.bubble, checkedThumbColor = lamp.onBubble,
+                uncheckedTrackColor = room.raised, uncheckedThumbColor = room.quiet, uncheckedBorderColor = room.quiet,
+            ),
+        )
+    }
+}

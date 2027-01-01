@@ -1,0 +1,232 @@
+package com.kzaller.parlor
+
+import android.Manifest
+import android.app.ActivityOptions
+import android.content.ActivityNotFoundException
+import android.content.ComponentName
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.ContactsContract.CommonDataKinds.Phone
+import android.provider.Settings
+import android.provider.Telephony
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.core.app.NotificationManagerCompat
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.kzaller.parlor.data.Conversation
+import com.kzaller.parlor.data.Source
+import com.kzaller.parlor.notify.ParlorListenerService
+import com.kzaller.parlor.ui.ChatActions
+import com.kzaller.parlor.ui.ChatScreen
+import com.kzaller.parlor.ui.ChatState
+import com.kzaller.parlor.ui.InboxActions
+import com.kzaller.parlor.ui.InboxScreen
+import com.kzaller.parlor.ui.LitRoom
+import com.kzaller.parlor.ui.LocalRoom
+import com.kzaller.parlor.ui.ParlorTheme
+import com.kzaller.parlor.ui.ParlorViewModel
+import com.kzaller.parlor.ui.SetupActions
+import com.kzaller.parlor.ui.SetupScreen
+import com.kzaller.parlor.ui.SetupState
+
+class MainActivity : ComponentActivity() {
+    private val vm: ParlorViewModel by viewModels()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+        setContent { ParlorTheme { Root() } }
+    }
+
+    @Composable
+    private fun Root() {
+        val onboarded by vm.prefs.onboarded.collectAsStateWithLifecycle()
+        val sources by vm.prefs.sources.collectAsStateWithLifecycle()
+        val clearOriginals by vm.prefs.clearOriginals.collectAsStateWithLifecycle()
+        var settings by rememberSaveable { mutableStateOf(false) }
+        var texts by remember { mutableStateOf(textsAllowed()) }
+        var notifications by remember { mutableStateOf(notificationsAllowed()) }
+        LifecycleResumeEffect(Unit) {
+            val had = texts
+            texts = textsAllowed()
+            notifications = notificationsAllowed()
+            if (texts && !had) vm.permissionsChanged()
+            onPauseOrDispose { }
+        }
+        val askTexts = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
+            texts = textsAllowed()
+            if (texts) vm.permissionsChanged()
+            // Android stops showing the prompt after two refusals; App info is then the only way.
+            else if (results.keys.any { results[it] == false && !shouldShowRequestPermissionRationale(it) }) openAppInfo()
+        }
+        val pickNumber = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            result.data?.data?.let(::numberFrom)?.let(vm::startText)
+        }
+
+        if (!onboarded || settings) {
+            BackHandler(settings) { settings = false }
+            SetupScreen(
+                SetupState(!onboarded, texts, notifications, sources, clearOriginals),
+                SetupActions(
+                    done = { if (onboarded) settings = false else vm.prefs.finishOnboarding() },
+                    allowTexts = { askTexts.launch(textPermissions) },
+                    allowNotifications = ::openNotificationAccess,
+                    appInfo = ::openAppInfo,
+                    setSource = vm::setSource,
+                    setClearOriginals = vm.prefs::setClearOriginals,
+                    forget = { vm.forgetEverything() },
+                ),
+            )
+            return
+        }
+
+        val inbox by vm.inbox.collectAsStateWithLifecycle()
+        val openId by vm.openChat.collectAsStateWithLifecycle()
+        val chat by vm.chat.collectAsStateWithLifecycle()
+        val inboxActions = InboxActions(
+            open = vm::open, filter = vm::setFilter, query = vm::setQuery, showArchived = vm::setShowArchived,
+            pin = { id, on -> vm.setPinned(id, on) }, archive = { id, on -> vm.setArchived(id, on) },
+            markRead = { vm.markRead(it) }, settings = { settings = true },
+            newText = if (texts && Source.TEXTS in sources) ({
+                launch { pickNumber.launch(Intent(Intent.ACTION_PICK, Phone.CONTENT_URI)) }
+            }) else null,
+        )
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val wide = maxWidth
+            if (wide >= 600.dp) Row {
+                // Unfolded: list and conversation side by side.
+                BackHandler(openId != null) { vm.open(null) }
+                Box(Modifier.width(if (wide >= 840.dp) 400.dp else wide * 0.44f).fillMaxHeight()) { InboxScreen(inbox, inboxActions, openId) }
+                Box(Modifier.weight(1f).fillMaxHeight()) {
+                    chat?.let { Chat(it, sideBySide = true) } ?: LitRoom(inbox.filter) {
+                        Text("Pick a chat", Modifier.align(Alignment.Center), style = MaterialTheme.typography.headlineSmall, color = LocalRoom.current.quiet)
+                    }
+                }
+            } else {
+                // Keeps drawing the chat while it slides away, after it has been closed.
+                val shown = chat?.takeIf { it.conversation.id == openId }
+                AnimatedContent(
+                    shown, contentKey = { it?.conversation?.id }, label = "chat",
+                    transitionSpec = {
+                        val move = spring<androidx.compose.ui.unit.IntOffset>(0.9f, Spring.StiffnessMediumLow)
+                        if (targetState != null) (slideInHorizontally(move) { it } togetherWith slideOutHorizontally(move) { -it / 4 } + fadeOut())
+                        else (slideInHorizontally(move) { -it / 4 } + fadeIn() togetherWith slideOutHorizontally(move) { it })
+                            .apply { targetContentZIndex = -1f }
+                    },
+                ) { state ->
+                    if (state == null) InboxScreen(inbox, inboxActions)
+                    else {
+                        BackHandler { vm.open(null) }
+                        Chat(state, sideBySide = false)
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun Chat(state: ChatState, sideBySide: Boolean) {
+        val id = state.conversation.id
+        key(id) {
+            ChatScreen(
+                state,
+                ChatActions(
+                    back = if (sideBySide) null else ({ vm.open(null) }),
+                    send = { vm.send(id, it) }, retry = { vm.retry(it) },
+                    openOriginal = { openOriginal(state.conversation) },
+                    seen = { vm.markRead(id) }, loadOlder = vm::loadOlder,
+                ),
+            )
+        }
+    }
+
+    private val textPermissions = arrayOf(Manifest.permission.READ_SMS, Manifest.permission.SEND_SMS, Manifest.permission.READ_CONTACTS)
+
+    private fun textsAllowed() = textPermissions.all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
+
+    private fun notificationsAllowed() = packageName in NotificationManagerCompat.getEnabledListenerPackages(this)
+
+    private fun openNotificationAccess() {
+        val me = ComponentName(this, ParlorListenerService::class.java)
+        val direct = if (Build.VERSION.SDK_INT >= 30) Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
+            .putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, me.flattenToString()) else null
+        val list = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+        try {
+            startActivity(direct ?: list)
+        } catch (e: ActivityNotFoundException) {
+            launch { startActivity(list) }
+        }
+    }
+
+    private fun openAppInfo() = launch {
+        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+    }
+
+    /** Straight to the chat when its notification told us how, otherwise to the app itself. */
+    private fun openOriginal(c: Conversation) {
+        val direct = vm.contentIntentFor(c.id)
+        if (direct != null) {
+            val options = if (Build.VERSION.SDK_INT >= 34) ActivityOptions.makeBasic()
+                .setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED).toBundle() else null
+            if (runCatching { direct.send(this, 0, null, null, null, null, options) }.isSuccess) return
+        }
+        launch {
+            if (c.source == Source.TEXTS && c.address != null) {
+                startActivity(Intent(Intent.ACTION_SENDTO, Uri.fromParts("smsto", c.address, null)))
+            } else {
+                val packages = c.source.packages.toList().let {
+                    if (c.source == Source.TEXTS) listOfNotNull(Telephony.Sms.getDefaultSmsPackage(this)) + it else it
+                }
+                startActivity(packages.firstNotNullOfOrNull { packageManager.getLaunchIntentForPackage(it) } ?: throw ActivityNotFoundException())
+            }
+        }
+    }
+
+    private fun launch(start: () -> Unit) {
+        try {
+            start()
+        } catch (e: ActivityNotFoundException) {
+            Toast.makeText(this, "That app is not on this phone", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun numberFrom(uri: Uri): String? = runCatching {
+        contentResolver.query(uri, arrayOf(Phone.NUMBER), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+    }.getOrNull()
+}

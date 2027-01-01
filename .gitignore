@@ -28,3 +28,12 @@ backend/.env
 # General
 .DS_Store
 *.log
+
+# Parlor (messaging app)
+parlor/.gradle/
+parlor/.kotlin/
+parlor/build/
+parlor/app/build/
+parlor/app/keystore/
+parlor/local.properties
+parlor/.idea/
