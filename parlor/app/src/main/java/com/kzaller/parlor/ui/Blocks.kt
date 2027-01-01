@@ -110,15 +110,24 @@ fun BlockBubble(size: Dp, modifier: Modifier = Modifier) {
     val fall = remember { Animatable(0f) }
     LaunchedEffect(Unit) { fall.animateTo(Pieces.size.toFloat(), tween(Pieces.size * 260, easing = LinearEasing)) }
     Canvas(modifier.size(size)) {
-        val cell = this.size.width / 6
+        val rim = this.size.width * 0.025f
+        val cell = (this.size.width - rim * 2) / 6
         clipRect {
             Pieces.forEachIndexed { i, (name, color) ->
                 val done = (fall.value - i).coerceIn(0f, 1f)
                 if (done == 0f) return@forEachIndexed
                 // Whole cells at a time, the way they always fell.
                 val above = Math.round((1f - done) * 7) * cell
-                Bubble.forEachIndexed { r, row ->
-                    row.forEachIndexed { c, ch -> if (ch == name) block(c * cell, r * cell - above, cell, color) }
+                // A dark rim first, so a yellow piece still shows on the yellow band.
+                for (rimPass in listOf(true, false)) Bubble.forEachIndexed { r, row ->
+                    row.forEachIndexed { c, ch ->
+                        val x = rim + c * cell
+                        val y = rim + r * cell - above
+                        if (ch == name) {
+                            if (rimPass) drawRect(Color(0xFF121216), Offset(x - rim, y - rim), Size(cell + rim * 2, cell + rim * 2))
+                            else block(x, y, cell, color)
+                        }
+                    }
                 }
             }
         }

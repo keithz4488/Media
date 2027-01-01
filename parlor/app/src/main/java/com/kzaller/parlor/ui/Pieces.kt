@@ -77,7 +77,7 @@ fun Banded(band: Band, header: @Composable ColumnScope.() -> Unit, sheet: @Compo
     StatusIcons(dark = band.ink.luminance() < 0.5f)
     Column(Modifier.fillMaxSize().background(band.fill)) {
         CompositionLocalProvider(LocalContentColor provides band.ink) {
-            Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)), content = header)
+            Column(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)), content = header)
         }
         Box(
             Modifier.fillMaxWidth().weight(1f).clip(PixelShape(5, 5, 0, 0, 4.dp)).background(room.ground),

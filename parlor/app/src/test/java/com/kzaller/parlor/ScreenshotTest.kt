@@ -132,6 +132,8 @@ class ScreenshotTest {
     @Test fun chatMessenger() = shoot("chat-messenger") { ChatScreen(chat(Source.MESSENGER, Route.APP_REPLY), ChatActions(back = {})) }
     @Test fun chatTextLight() = shoot("chat-text-light", dark = false) { ChatScreen(chat(Source.TEXTS, Route.SMS), ChatActions(back = {})) }
     @Test fun chatNoReply() = shoot("chat-noreply") { ChatScreen(chat(Source.DISCORD, Route.NONE), ChatActions(back = {})) }
+    @Config(qualifiers = "w800dp-h890dp-xhdpi")
+    @Test fun welcomeUnfolded() = shoot("welcome-unfolded", dark = false) { SetupScreen(SetupState(true, false, false, enabled, false), SetupActions()) }
     @Test fun welcome() = shoot("welcome") { SetupScreen(SetupState(true, true, false, enabled, false), SetupActions()) }
 
     @Config(qualifiers = "w840dp-h720dp-xhdpi")

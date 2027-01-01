@@ -77,7 +77,7 @@ fun SetupScreen(state: SetupState, actions: SetupActions) {
     Banded(
         room.band(null),
         header = {
-            if (state.welcome) Row(Modifier.padding(start = 22.dp, end = 22.dp, top = 32.dp, bottom = 28.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (state.welcome) Row(Modifier.align(Alignment.CenterHorizontally).widthIn(max = 560.dp).fillMaxWidth().padding(start = 22.dp, end = 22.dp, top = 32.dp, bottom = 28.dp), verticalAlignment = Alignment.CenterVertically) {
                 BlockBubble(104.dp)
                 Column(Modifier.padding(start = 20.dp)) {
                     Text(name, Modifier.semantics { heading() }, style = MaterialTheme.typography.displaySmall)
@@ -103,9 +103,14 @@ fun SetupScreen(state: SetupState, actions: SetupActions) {
                 Access("Texts and contacts", "Reads your text history, and sends replies as normal texts.", state.textsAllowed, actions.allowTexts)
                 Access("Notification access", "How Messenger, Discord, Teams and RCS chats get here, and how replies go back.", state.notificationsAllowed, actions.allowNotifications)
                 if (!state.textsAllowed || !state.notificationsAllowed) Column(Modifier.padding(top = 10.dp)) {
+                    Text("Blocked or greyed out?", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "Switch greyed out, or \"Restricted setting\"? Android does this to apps installed outside the Play Store. Open App info, tap the three dots, choose Allow restricted settings, then try again.",
-                        style = MaterialTheme.typography.bodyMedium, color = room.quiet,
+                        "Android locks these for apps from outside the Play Store. To unlock them:\n" +
+                            "1. Tap Allow above once, and close the warning.\n" +
+                            "2. Tap Open App info below.\n" +
+                            "3. Tap the three dots in the top corner, then Allow restricted settings.\n" +
+                            "4. Come back here and tap Allow again.",
+                        Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodyMedium, color = room.quiet,
                     )
                     TextButton(actions.appInfo, contentPadding = PaddingValues(vertical = 12.dp)) { Text("Open App info") }
                 }
