@@ -8,7 +8,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.RoborazziOptions
@@ -84,15 +88,32 @@ class ScreenshotTest {
     @OptIn(ExperimentalRoborazziApi::class)
     private fun shoot(name: String, dark: Boolean = true, content: @Composable () -> Unit) {
         compose.setContent { ParlorTheme(dark) { content() } }
+        save(name)
+    }
+
+    @OptIn(ExperimentalRoborazziApi::class)
+    private fun save(name: String) {
         compose.onRoot().captureRoboImage("build/screens/$name.png", roborazziOptions = RoborazziOptions(taskType = RoborazziTaskType.Record))
     }
 
-    @Composable private fun Inbox(filter: Source? = null) = InboxScreen(buildInbox(people, filter, "", false, enabled), InboxActions(newText = {}))
+    @Composable private fun Inbox() = InboxScreen(buildInbox(people, "", false, enabled), InboxActions(newText = {}))
 
     @Test fun inboxDark() = shoot("inbox-dark") { Inbox() }
     @Test fun inboxLight() = shoot("inbox-light", dark = false) { Inbox() }
-    @Test fun inboxDiscord() = shoot("inbox-discord") { Inbox(Source.DISCORD) }
-    @Test fun inboxEmpty() = shoot("inbox-empty") { InboxScreen(buildInbox(emptyList(), null, "", false, Source.entries.toSet()), InboxActions(newText = {})) }
+    @Test fun tappingATabShowsOnlyThatApp() {
+        compose.setContent { ParlorTheme(false) { Inbox() } }
+        compose.onNodeWithText("Marcus Bell").assertExists()
+        compose.onNodeWithContentDescription("Discord, 1 unread").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Saturday raid").assertIsDisplayed()
+        compose.onNodeWithText("Jules").assertIsDisplayed()
+        compose.onNodeWithText("Marcus Bell").assertDoesNotExist()
+        save("inbox-discord")
+    }
+    @Test fun inboxNoFavorites() = shoot("inbox-hint") {
+        InboxScreen(buildInbox(people.map { it.copy(conversation = it.conversation.copy(pinned = false, lastText = it.conversation.lastText.ifEmpty { "See you then" })) }, "", false, enabled), InboxActions(newText = {}))
+    }
+    @Test fun inboxEmpty() = shoot("inbox-empty") { InboxScreen(buildInbox(emptyList(), "", false, Source.entries.toSet()), InboxActions(newText = {})) }
     @Test fun chatMessenger() = shoot("chat-messenger") { ChatScreen(chat(Source.MESSENGER, Route.APP_REPLY), ChatActions(back = {})) }
     @Test fun chatTextLight() = shoot("chat-text-light", dark = false) { ChatScreen(chat(Source.TEXTS, Route.SMS), ChatActions(back = {})) }
     @Test fun chatNoReply() = shoot("chat-noreply") { ChatScreen(chat(Source.DISCORD, Route.NONE), ChatActions(back = {})) }
@@ -101,7 +122,7 @@ class ScreenshotTest {
     @Config(qualifiers = "w840dp-h720dp-xhdpi")
     @Test fun unfolded() = shoot("unfolded") {
         Row {
-            Box(Modifier.width(380.dp).fillMaxHeight()) { InboxScreen(buildInbox(people, null, "", false, enabled), InboxActions(newText = {}), "5") }
+            Box(Modifier.width(380.dp).fillMaxHeight()) { InboxScreen(buildInbox(people, "", false, enabled), InboxActions(newText = {}), "5") }
             Box(Modifier.weight(1f)) { ChatScreen(chat(Source.MESSENGER, Route.APP_REPLY), ChatActions()) }
         }
     }

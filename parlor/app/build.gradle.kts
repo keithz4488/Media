@@ -84,6 +84,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.coil.compose)
     implementation(libs.haze)
+    implementation(libs.androidx.graphics.shapes)
 
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)

@@ -28,6 +28,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -42,6 +43,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,7 +59,6 @@ import com.kzaller.parlor.ui.ChatScreen
 import com.kzaller.parlor.ui.ChatState
 import com.kzaller.parlor.ui.InboxActions
 import com.kzaller.parlor.ui.InboxScreen
-import com.kzaller.parlor.ui.LitRoom
 import com.kzaller.parlor.ui.LocalRoom
 import com.kzaller.parlor.ui.ParlorTheme
 import com.kzaller.parlor.ui.ParlorViewModel
@@ -120,22 +121,26 @@ class MainActivity : ComponentActivity() {
         val openId by vm.openChat.collectAsStateWithLifecycle()
         val chat by vm.chat.collectAsStateWithLifecycle()
         val inboxActions = InboxActions(
-            open = vm::open, filter = vm::setFilter, query = vm::setQuery, showArchived = vm::setShowArchived,
-            pin = { id, on -> vm.setPinned(id, on) }, archive = { id, on -> vm.setArchived(id, on) },
+            open = vm::open, query = vm::setQuery, showArchived = vm::setShowArchived,
+            favorite = { id, on -> vm.setPinned(id, on) }, archive = { id, on -> vm.setArchived(id, on) },
             markRead = { vm.markRead(it) }, settings = { settings = true },
             newText = if (texts && Source.TEXTS in sources) ({
                 launch { pickNumber.launch(Intent(Intent.ACTION_PICK, Phone.CONTENT_URI)) }
             }) else null,
         )
+        // Keeps your tab and place in the list while a chat is open, and when the phone folds.
+        val kept = rememberSaveableStateHolder()
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val wide = maxWidth
             if (wide >= 600.dp) Row {
                 // Unfolded: list and conversation side by side.
                 BackHandler(openId != null) { vm.open(null) }
-                Box(Modifier.width(if (wide >= 840.dp) 400.dp else wide * 0.44f).fillMaxHeight()) { InboxScreen(inbox, inboxActions, openId) }
+                Box(Modifier.width(if (wide >= 840.dp) 400.dp else wide * 0.44f).fillMaxHeight()) {
+                    kept.SaveableStateProvider("inbox") { InboxScreen(inbox, inboxActions, openId) }
+                }
                 Box(Modifier.weight(1f).fillMaxHeight()) {
-                    chat?.let { Chat(it, sideBySide = true) } ?: LitRoom(inbox.filter) {
-                        Text("Pick a chat", Modifier.align(Alignment.Center), style = MaterialTheme.typography.headlineSmall, color = LocalRoom.current.quiet)
+                    chat?.let { Chat(it, sideBySide = true) } ?: Box(Modifier.fillMaxSize().background(LocalRoom.current.raised), contentAlignment = Alignment.Center) {
+                        Text("Pick a chat", style = MaterialTheme.typography.headlineSmall, color = LocalRoom.current.quiet)
                     }
                 }
             } else {
@@ -150,7 +155,7 @@ class MainActivity : ComponentActivity() {
                             .apply { targetContentZIndex = -1f }
                     },
                 ) { state ->
-                    if (state == null) InboxScreen(inbox, inboxActions)
+                    if (state == null) kept.SaveableStateProvider("inbox") { InboxScreen(inbox, inboxActions) }
                     else {
                         BackHandler { vm.open(null) }
                         Chat(state, sideBySide = false)
@@ -170,7 +175,7 @@ class MainActivity : ComponentActivity() {
                     back = if (sideBySide) null else ({ vm.open(null) }),
                     send = { vm.send(id, it) }, retry = { vm.retry(it) },
                     openOriginal = { openOriginal(state.conversation) },
-                    seen = { vm.markRead(id) }, loadOlder = vm::loadOlder,
+                    seen = { vm.markRead(id) }, favorite = { vm.setPinned(id, it) }, loadOlder = vm::loadOlder,
                 ),
             )
         }

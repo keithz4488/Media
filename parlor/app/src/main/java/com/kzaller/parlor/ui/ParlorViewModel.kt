@@ -22,17 +22,24 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+/** [rows] is newest first and already limited to sources that are switched on. */
 data class InboxState(
     val loading: Boolean = true,
     val sources: List<Source> = emptyList(),
-    val filter: Source? = null,
     val query: String = "",
     val showArchived: Boolean = false,
-    val pinned: List<InboxRow> = emptyList(),
     val rows: List<InboxRow> = emptyList(),
-    val archivedCount: Int = 0,
-    val unread: Map<Source, Int> = emptyMap(),
-)
+) {
+    /** One per tab; null is everything together. */
+    val tabs: List<Source?> = listOf(null) + sources
+    val archived = rows.filter { it.conversation.archived }
+    private val current = rows.filter { !it.conversation.archived }
+
+    private fun on(tab: Source?) = current.filter { tab == null || it.conversation.source == tab }
+    fun favorites(tab: Source?) = on(tab).filter { it.conversation.pinned }
+    fun chats(tab: Source?) = on(tab).filter { !it.conversation.pinned }
+    fun unreadChats(tab: Source?) = on(tab).count { it.unread > 0 }
+}
 
 data class ChatState(
     val conversation: Conversation,
@@ -46,7 +53,6 @@ class ParlorViewModel(application: Application) : AndroidViewModel(application) 
     private val dao = app.store.dao
     val prefs = app.prefs
 
-    private val filter = MutableStateFlow<Source?>(null)
     private val query = MutableStateFlow("")
     private val showArchived = MutableStateFlow(false)
     val openChat = MutableStateFlow<String?>(null)
@@ -55,8 +61,8 @@ class ParlorViewModel(application: Application) : AndroidViewModel(application) 
         if (it.isBlank()) dao.inbox() else dao.search(MessageStore.likePattern(it))
     }
 
-    val inbox = combine(rows, filter, query, showArchived, prefs.sources) { all, filter, query, archivedToo, enabled ->
-        buildInbox(all, filter, query, archivedToo, enabled)
+    val inbox = combine(rows, query, showArchived, prefs.sources) { all, query, archived, enabled ->
+        buildInbox(all, query, archived, enabled)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), InboxState())
 
     /** How far back the open chat is loaded; grows as you scroll up. */
@@ -76,7 +82,6 @@ class ParlorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    fun setFilter(source: Source?) { filter.value = source }
     fun setQuery(text: String) { query.value = text }
     fun setShowArchived(on: Boolean) { showArchived.value = on }
 
@@ -108,7 +113,6 @@ class ParlorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setSource(source: Source, on: Boolean) {
         prefs.setSource(source, on)
-        if (!on && filter.value == source) filter.value = null
         if (on) {
             app.startTexts()
             ParlorListenerService.rescan()
@@ -131,24 +135,10 @@ class ParlorViewModel(application: Application) : AndroidViewModel(application) 
     private companion object { const val PAGE = 80 }
 }
 
-internal fun buildInbox(
-    all: List<InboxRow>, filter: Source?, query: String, showArchived: Boolean, enabled: Set<Source>,
-): InboxState {
-    val visible = all.filter { it.conversation.source in enabled }
-    val current = visible.filter { !it.conversation.archived }
-    val inFilter = { r: InboxRow -> filter == null || r.conversation.source == filter }
-    val searching = query.isNotBlank()
-    val listed = (if (searching) visible else visible.filter { it.conversation.archived == showArchived }).filter(inFilter)
-    val (pinned, rest) = if (searching || showArchived) emptyList<InboxRow>() to listed else listed.partition { it.conversation.pinned }
-    return InboxState(
-        loading = false,
-        sources = Source.entries.filter { it in enabled },
-        filter = filter,
-        query = query,
-        showArchived = showArchived,
-        pinned = pinned,
-        rows = rest,
-        archivedCount = visible.count { it.conversation.archived && inFilter(it) },
-        unread = current.groupBy { it.conversation.source }.mapValues { (_, r) -> r.count { it.unread > 0 } },
-    )
-}
+internal fun buildInbox(all: List<InboxRow>, query: String, showArchived: Boolean, enabled: Set<Source>) = InboxState(
+    loading = false,
+    sources = Source.entries.filter { it in enabled },
+    query = query,
+    showArchived = showArchived,
+    rows = all.filter { it.conversation.source in enabled },
+)

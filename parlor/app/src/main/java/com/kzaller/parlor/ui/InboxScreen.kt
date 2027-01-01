@@ -1,18 +1,18 @@
 package com.kzaller.parlor.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.expandHorizontally
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -24,27 +24,35 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AllInbox
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -57,20 +65,26 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -79,17 +93,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.kzaller.parlor.R
 import com.kzaller.parlor.data.InboxRow
 import com.kzaller.parlor.data.Source
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.hazeSource
+import kotlin.math.ceil
+import kotlinx.coroutines.launch
 
 class InboxActions(
     val open: (String) -> Unit = {},
-    val filter: (Source?) -> Unit = {},
     val query: (String) -> Unit = {},
     val showArchived: (Boolean) -> Unit = {},
-    val pin: (String, Boolean) -> Unit = { _, _ -> },
+    val favorite: (String, Boolean) -> Unit = { _, _ -> },
     val archive: (String, Boolean) -> Unit = { _, _ -> },
     val markRead: (String) -> Unit = {},
     val settings: () -> Unit = {},
@@ -97,64 +111,91 @@ class InboxActions(
     val newText: (() -> Unit)? = null,
 )
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun InboxScreen(state: InboxState, actions: InboxActions, selected: String? = null) {
-    val haze = remember { HazeState() }
+    val room = LocalRoom.current
+    val tabs = state.tabs
+    val pager = rememberPagerState { tabs.size }
+    val scope = rememberCoroutineScope()
     var searching by rememberSaveable { mutableStateOf(false) }
     var held by remember { mutableStateOf<InboxRow?>(null) }
     val stopSearch = { searching = false; actions.query("") }
     BackHandler(searching) { stopSearch() }
     BackHandler(state.showArchived && !searching) { actions.showArchived(false) }
+    BackHandler(pager.currentPage != 0 && !searching && !state.showArchived) { scope.launch { pager.animateScrollToPage(0) } }
 
-    LitRoom(state.filter) {
-        val insets = WindowInsets.safeDrawing.asPaddingValues()
-        LazyColumn(
-            Modifier.fillMaxSize().hazeSource(haze),
-            contentPadding = PaddingValues(top = insets.calculateTopPadding() + 12.dp, bottom = insets.calculateBottomPadding() + 104.dp),
-        ) {
-            item(key = "header") {
-                if (searching) SearchField(state.query, actions.query, stopSearch)
-                else Header(state, onSearch = { searching = true }, onSettings = actions.settings)
+    // The band mixes the two neighbouring colours as you drag from one tab to the next.
+    val at = (pager.currentPage + pager.currentPageOffsetFraction).coerceIn(0f, tabs.lastIndex.toFloat())
+    val single = searching || state.showArchived
+    val from = room.band(if (single) null else tabs[at.toInt()])
+    val to = room.band(if (single) null else tabs[ceil(at).toInt()])
+    val part = at - at.toInt()
+    val band = Band(
+        lerp(from.fill, to.fill, part), if (part < 0.5f) from.ink else to.ink,
+        if (part < 0.5f) from.chip else to.chip, if (part < 0.5f) from.onChip else to.onChip,
+    )
+
+    Banded(
+        band,
+        header = {
+            when {
+                searching -> SearchField(state.query, actions.query, stopSearch)
+                state.showArchived -> Row(Modifier.padding(start = 6.dp, end = 20.dp, top = 8.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton({ actions.showArchived(false) }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back to inbox") }
+                    Text("Archived", Modifier.semantics { heading() }, style = MaterialTheme.typography.displaySmall)
+                }
+                else -> {
+                    Row(Modifier.padding(start = 22.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.app_name), Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.displaySmall, maxLines = 1)
+                        IconButton({ searching = true }) { Icon(Icons.Rounded.Search, "Search") }
+                        IconButton(actions.settings) { Icon(Icons.Rounded.Settings, "Settings") }
+                    }
+                    Tabs(state, pager.targetPage, band) { scope.launch { pager.animateScrollToPage(it) } }
+                }
             }
-            if (state.pinned.isNotEmpty()) item(key = "pinned") {
-                LazyRow(
-                    Modifier.padding(bottom = 12.dp).animateItem(),
-                    contentPadding = PaddingValues(horizontal = 14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    items(state.pinned, key = { it.conversation.id }) { row ->
-                        PinnedChat(row, Modifier.animateItem(), { actions.open(row.conversation.id) }, { held = row })
+        },
+    ) {
+        val hold = { row: InboxRow -> held = row }
+        if (single) {
+            val rows = if (searching) state.rows else state.archived
+            ChatList(emptyList(), rows, selected, actions, hold) {
+                if (!state.loading && rows.isEmpty()) item(key = "empty") {
+                    if (searching) Empty(null, "Nothing found", "No names or messages match \"${state.query.trim()}\".")
+                    else Empty(null, "Nothing archived", "Hold a chat in your inbox to archive it.")
+                }
+            }
+        } else {
+            HorizontalPager(pager, Modifier.fillMaxSize(), key = { tabs.getOrNull(it)?.name ?: "ALL" }) { page ->
+                val tab = tabs.getOrNull(page)
+                val favorites = remember(state, tab) { state.favorites(tab) }
+                val chats = remember(state, tab) { state.chats(tab) }
+                val hint = tab == null && state.chats(null).isNotEmpty() && state.favorites(null).isEmpty()
+                ChatList(favorites, chats, selected, actions, hold, hint) {
+                    if (!state.loading && favorites.isEmpty() && chats.isEmpty()) item(key = "empty") {
+                        if (tab == null || tab == Source.TEXTS) Empty(tab, "No messages yet", "New ones land here as they arrive. Expecting some already? Check what is connected in Settings.")
+                        else Empty(tab, "Quiet in here", "${tab.label} chats show up from the next message you get.")
+                    }
+                    if (tab == null && state.archived.isNotEmpty()) item(key = "archive") {
+                        Text(
+                            "Archived (${state.archived.size})",
+                            Modifier.fillMaxWidth().clickable { actions.showArchived(true) }.padding(20.dp),
+                            style = MaterialTheme.typography.labelLarge, color = room.quiet, textAlign = TextAlign.Center,
+                        )
                     }
                 }
             }
-            items(state.rows, key = { it.conversation.id }) { row ->
-                ChatRow(
-                    row, selected == row.conversation.id, Modifier.animateItem(),
-                    onClick = { actions.open(row.conversation.id) }, onHold = { held = row },
-                )
-            }
-            if (!state.loading && state.rows.isEmpty() && state.pinned.isEmpty()) item(key = "empty") { Empty(state) }
-            if (state.query.isBlank() && (state.archivedCount > 0 || state.showArchived)) item(key = "archive") {
-                Text(
-                    if (state.showArchived) "Back to inbox" else "Archived (${state.archivedCount})",
-                    Modifier.fillMaxWidth().clickable { actions.showArchived(!state.showArchived) }.padding(20.dp),
-                    style = MaterialTheme.typography.labelLarge, color = LocalRoom.current.quiet, textAlign = TextAlign.Center,
-                )
-            }
-        }
-
-        Row(
-            Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(horizontal = 12.dp, vertical = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Dock(state, actions.filter, Modifier.glass(haze, CircleShape))
             actions.newText?.let { start ->
-                val lamp = LocalRoom.current.lamp(Source.TEXTS)
+                val lamp = room.lamp(Source.TEXTS)
+                val press = remember { MutableInteractionSource() }
                 Box(
-                    Modifier.size(60.dp).clip(CircleShape).background(lamp.bubble).clickable(role = Role.Button, onClick = start),
+                    Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(20.dp).size(72.dp).bouncy(press)
+                        .clickable(press, indication = null, role = Role.Button, onClick = start),
                     contentAlignment = Alignment.Center,
-                ) { Icon(Icons.Rounded.Edit, "New text", tint = lamp.onBubble) }
+                ) {
+                    // Rolls along as you swipe between tabs.
+                    Box(Modifier.fillMaxSize().graphicsLayer { rotationZ = at * 80f }.background(lamp.bubble, Cookie))
+                    Icon(Icons.Rounded.Edit, "New text", tint = lamp.onBubble)
+                }
             }
         }
     }
@@ -162,24 +203,88 @@ fun InboxScreen(state: InboxState, actions: InboxActions, selected: String? = nu
 }
 
 @Composable
-private fun Header(state: InboxState, onSearch: () -> Unit, onSettings: () -> Unit) {
-    val room = LocalRoom.current
-    Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, bottom = 18.dp), verticalAlignment = Alignment.Top) {
-        Column(Modifier.weight(1f)) {
-            Text(
-                if (state.showArchived) "Archived" else state.filter?.label ?: "Parlor",
-                Modifier.semantics { heading() }, style = MaterialTheme.typography.displaySmall, maxLines = 1,
-            )
-            val waiting = state.filter?.let { state.unread[it] ?: 0 } ?: state.unread.values.sum()
-            if (!state.loading && !state.showArchived) Text(
-                when (waiting) { 0 -> "All caught up"; 1 -> "1 unread chat"; else -> "$waiting unread chats" },
-                style = MaterialTheme.typography.bodyMedium, color = room.quiet,
-            )
+private fun Tabs(state: InboxState, selected: Int, band: Band, onSelect: (Int) -> Unit) {
+    val list = rememberLazyListState()
+    LaunchedEffect(selected) { list.animateScrollToItem((selected - 1).coerceAtLeast(0)) }
+    LazyRow(
+        Modifier.fillMaxWidth().selectableGroup().padding(top = 6.dp, bottom = 14.dp), list,
+        contentPadding = PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        itemsIndexed(state.tabs, key = { _, tab -> tab?.name ?: "ALL" }) { i, tab ->
+            val on = i == selected
+            val unread = state.unreadChats(tab)
+            val grow by animateFloatAsState(if (on) 1f else 0f, spring(0.55f, Spring.StiffnessMediumLow), label = "tab")
+            val label = tab?.label ?: "All"
+            Row(
+                Modifier.height(48.dp).clip(CircleShape)
+                    .drawBehind {
+                        val w = size.width * (0.7f + 0.3f * grow)
+                        if (grow > 0.01f) drawRoundRect(
+                            band.chip.copy(alpha = grow.coerceIn(0f, 1f)), Offset((size.width - w) / 2, 0f), Size(w, size.height), CornerRadius(size.height / 2),
+                        )
+                    }
+                    .selectable(on, role = Role.Tab) { onSelect(i) }
+                    .semantics { contentDescription = if (unread > 0) "$label, $unread unread" else label }
+                    .padding(horizontal = if (on) 15.dp else 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val ink = if (on) band.onChip else band.ink
+                if (tab != null) Icon(painterResource(tab.mark), null, Modifier.padding(end = 7.dp).size(19.dp), tint = ink)
+                Text(label, style = MaterialTheme.typography.labelLarge, color = ink, maxLines = 1)
+                if (unread > 0 && !on) Box(Modifier.padding(start = 5.dp, bottom = 10.dp).size(7.dp).background(ink, CircleShape))
+                if (unread > 0 && on) Box(
+                    Modifier.padding(start = 7.dp).heightIn(min = 20.dp).widthIn(min = 20.dp).background(ink, CircleShape).padding(horizontal = 5.dp),
+                    contentAlignment = Alignment.Center,
+                ) { Text("$unread", style = MaterialTheme.typography.labelSmall, color = band.chip) }
+            }
         }
-        IconButton(onSearch) { Icon(Icons.Rounded.Search, "Search") }
-        IconButton(onSettings) { Icon(Icons.Rounded.Settings, "Settings") }
     }
 }
+
+@Composable
+private fun ChatList(
+    favorites: List<InboxRow>, chats: List<InboxRow>, selected: String?, actions: InboxActions,
+    onHold: (InboxRow) -> Unit, hint: Boolean = false, footer: LazyListScope.() -> Unit,
+) {
+    val bottom = WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding()
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val columns = (maxWidth / 90.dp).toInt().coerceIn(3, 6)
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 14.dp, bottom = bottom + 110.dp)) {
+            if (hint) item(key = "hint") {
+                Row(
+                    Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp).fillMaxWidth().background(LocalRoom.current.raised, RoundedCornerShape(24.dp)).padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Rounded.Star, null, tint = LocalRoom.current.home.light)
+                    Text("Tap the star in any chat to keep it up here as a favorite.", Modifier.padding(start = 12.dp), style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            if (favorites.isNotEmpty()) {
+                item(key = "favorites") { Heading("Favorites", Modifier.animateItem()) }
+                items(favorites.chunked(columns), key = { "fav:" + it.first().conversation.id }) { line ->
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp).animateItem()) {
+                        for (row in line) Favorite(row, Modifier.weight(1f), { actions.open(row.conversation.id) }, { onHold(row) })
+                        repeat(columns - line.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+                if (chats.isNotEmpty()) item(key = "chats") { Heading("Chats", Modifier.padding(top = 10.dp).animateItem()) }
+            }
+            items(chats, key = { it.conversation.id }) { row ->
+                ChatRow(
+                    row, selected == row.conversation.id, Modifier.animateItem(),
+                    onClick = { actions.open(row.conversation.id) }, onHold = { onHold(row) },
+                )
+            }
+            footer()
+        }
+    }
+}
+
+@Composable
+private fun Heading(text: String, modifier: Modifier) = Text(
+    text, modifier.padding(horizontal = 22.dp, vertical = 6.dp).semantics { heading() },
+    style = MaterialTheme.typography.headlineSmall,
+)
 
 @Composable
 private fun SearchField(query: String, onQuery: (String) -> Unit, onClose: () -> Unit) {
@@ -187,7 +292,7 @@ private fun SearchField(query: String, onQuery: (String) -> Unit, onClose: () ->
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
     Row(
-        Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 18.dp).fillMaxWidth().clip(CircleShape).background(room.raised).padding(start = 18.dp, end = 4.dp),
+        Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 16.dp).fillMaxWidth().clip(CircleShape).background(room.ground).padding(start = 18.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(Icons.Rounded.Search, null, tint = room.quiet)
@@ -198,32 +303,46 @@ private fun SearchField(query: String, onQuery: (String) -> Unit, onClose: () ->
                 singleLine = true, textStyle = MaterialTheme.typography.bodyLarge.copy(color = room.ink), cursorBrush = SolidColor(room.ink),
             )
         }
-        IconButton(onClose) { Icon(Icons.Rounded.Close, "Close search") }
+        IconButton(onClose) { Icon(Icons.Rounded.Close, "Close search", tint = room.ink) }
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PinnedChat(row: InboxRow, modifier: Modifier, onClick: () -> Unit, onHold: () -> Unit) {
+private fun Favorite(row: InboxRow, modifier: Modifier, onClick: () -> Unit, onHold: () -> Unit) {
     val room = LocalRoom.current
     val c = row.conversation
+    val lamp = room.lamp(c.source)
+    val press = remember { MutableInteractionSource() }
     Column(
-        modifier.width(88.dp).clip(RoundedCornerShape(24.dp))
-            .combinedClickable(onClick = onClick, onLongClick = onHold, onLongClickLabel = "Chat options").padding(vertical = 8.dp),
+        modifier.bouncy(press).combinedClickable(press, null, onClick = onClick, onLongClick = onHold, onLongClickLabel = "Chat options").padding(vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Avatar(c, 68.dp)
-        Spacer(Modifier.height(9.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (row.unread > 0) {
-                Box(Modifier.size(7.dp).background(room.lamp(c.source).light, CircleShape).semantics { contentDescription = "Unread" })
-                Spacer(Modifier.width(5.dp))
-            }
-            Text(
-                if (c.isGroup) c.title else c.title.substringBefore(' '), Modifier.widthIn(max = 70.dp),
-                style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
+        Box {
+            Avatar(c, 72.dp)
+            if (row.unread > 0) Box(
+                Modifier.align(Alignment.TopEnd).offset(6.dp, (-4).dp).background(room.ground, CircleShape).padding(3.dp)
+                    .heightIn(min = 24.dp).widthIn(min = 24.dp).background(lamp.bubble, CircleShape).padding(horizontal = 6.dp)
+                    .semantics { contentDescription = "${row.unread} unread" },
+                contentAlignment = Alignment.Center,
+            ) { Text(if (row.unread > 99) "99+" else "${row.unread}", style = MaterialTheme.typography.labelSmall, color = lamp.onBubble) }
         }
+        Text(
+            if (c.isGroup) c.title else c.title.substringBefore(' '), Modifier.padding(top = 10.dp, start = 4.dp, end = 4.dp),
+            style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun Empty(tab: Source?, title: String, body: String) {
+    val lamp = LocalRoom.current.lamp(tab)
+    Column(Modifier.fillMaxWidth().padding(horizontal = 36.dp, vertical = 48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(132.dp).background(lamp.bubble, Cookie), contentAlignment = Alignment.Center) {
+            Icon(painterResource((tab ?: Source.TEXTS).mark), null, Modifier.size(54.dp), tint = lamp.onBubble)
+        }
+        Text(title, Modifier.padding(top = 26.dp, bottom = 8.dp), style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
+        Text(body, style = MaterialTheme.typography.bodyLarge, color = LocalRoom.current.quiet, textAlign = TextAlign.Center)
     }
 }
 
@@ -274,58 +393,6 @@ private fun ChatRow(row: InboxRow, selected: Boolean, modifier: Modifier, onClic
     }
 }
 
-@Composable
-private fun Dock(state: InboxState, onFilter: (Source?) -> Unit, modifier: Modifier) {
-    Row(modifier.padding(6.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-        DockItem("All", rememberVectorPainter(Icons.Rounded.AllInbox), null, state.filter == null, false) { onFilter(null) }
-        for (s in state.sources) {
-            DockItem(s.label, painterResource(s.mark), s, state.filter == s, (state.unread[s] ?: 0) > 0) { onFilter(s) }
-        }
-    }
-}
-
-@Composable
-private fun DockItem(label: String, icon: Painter, source: Source?, selected: Boolean, unread: Boolean, onClick: () -> Unit) {
-    val room = LocalRoom.current
-    val lamp = room.lamp(source)
-    val fill by animateColorAsState(
-        when { !selected -> Color.Transparent; source == null -> room.ink; else -> lamp.bubble }, label = "dock fill",
-    )
-    val tint by animateColorAsState(
-        when { !selected -> room.quiet; source == null -> room.ground; else -> lamp.onBubble }, label = "dock tint",
-    )
-    Box {
-        Row(
-            Modifier.height(48.dp).widthIn(min = 48.dp).clip(CircleShape).background(fill)
-                .selectable(selected, role = Role.Tab, onClick = onClick)
-                .semantics { contentDescription = if (unread) "$label, unread" else label }
-                .padding(horizontal = 13.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
-        ) {
-            Icon(icon, null, Modifier.size(22.dp), tint = tint)
-            AnimatedVisibility(selected, enter = expandHorizontally() + fadeIn(), exit = shrinkHorizontally() + fadeOut()) {
-                Text(label, Modifier.padding(start = 8.dp, end = 3.dp), style = MaterialTheme.typography.labelLarge, color = tint, maxLines = 1, softWrap = false)
-            }
-        }
-        if (unread && !selected) Box(Modifier.align(Alignment.TopEnd).padding(top = 9.dp, end = 9.dp).size(8.dp).background(lamp.light, CircleShape))
-    }
-}
-
-@Composable
-private fun Empty(state: InboxState) {
-    val (title, body) = when {
-        state.query.isNotBlank() -> "Nothing found" to "No names or messages match \"${state.query.trim()}\"."
-        state.showArchived -> "Nothing archived" to "Hold a chat in your inbox to archive it."
-        state.filter == null || state.filter == Source.TEXTS -> "No messages yet" to "New messages show up here as they arrive. If you expected some already, check what is connected in Settings."
-        else -> "Nothing from ${state.filter.label} yet" to "${state.filter.label} chats appear here from the next message you receive."
-    }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 48.dp)) {
-        Text(title, style = MaterialTheme.typography.headlineSmall)
-        Spacer(Modifier.height(8.dp))
-        Text(body, style = MaterialTheme.typography.bodyLarge, color = LocalRoom.current.quiet)
-    }
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun HeldSheet(row: InboxRow, actions: InboxActions, onDone: () -> Unit) {
@@ -333,7 +400,7 @@ private fun HeldSheet(row: InboxRow, actions: InboxActions, onDone: () -> Unit) 
     ModalBottomSheet(onDone) {
         Column(Modifier.navigationBarsPadding().padding(bottom = 12.dp)) {
             Text(c.title, Modifier.padding(horizontal = 24.dp, vertical = 8.dp), style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            SheetAction(Icons.Rounded.PushPin, if (c.pinned) "Unpin" else "Pin to top") { actions.pin(c.id, !c.pinned); onDone() }
+            SheetAction(if (c.pinned) Icons.Rounded.Star else Icons.Rounded.StarBorder, if (c.pinned) "Remove from favorites" else "Add to favorites") { actions.favorite(c.id, !c.pinned); onDone() }
             if (row.unread > 0) SheetAction(Icons.Rounded.DoneAll, "Mark as read") { actions.markRead(c.id); onDone() }
             SheetAction(if (c.archived) Icons.Rounded.Unarchive else Icons.Rounded.Archive, if (c.archived) "Move to inbox" else "Archive") {
                 actions.archive(c.id, !c.archived); onDone()

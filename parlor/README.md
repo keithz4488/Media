@@ -37,5 +37,6 @@ Settings > Apps > Parlor > three dots > **Allow restricted settings**, then try 
 
 - [Haze](https://github.com/chrisbanes/haze) by Chris Banes, the glass blur (Apache 2.0)
 - [Coil](https://github.com/coil-kt/coil), image loading (Apache 2.0)
-- [Bricolage Grotesque](https://github.com/ateliertriay/bricolage) and [Instrument Sans](https://github.com/Instrument/instrument-sans) (OFL, see `licenses/`)
+- [graphics-shapes](https://developer.android.com/jetpack/androidx/releases/graphics) by Google, the avatar shapes (Apache 2.0)
+- [Unbounded](https://github.com/googlefonts/unbounded) and [Instrument Sans](https://github.com/Instrument/instrument-sans) (OFL, see `licenses/`)
 - [Simple Icons](https://simpleicons.org) for the app marks (CC0) and [Material icons](https://github.com/google/material-design-icons) (Apache 2.0)

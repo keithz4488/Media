@@ -1,1 +1,4 @@
-<resources><color name="ground">#0C1412</color></resources>
+<resources>
+    <color name="ground">#121216</color>
+    <color name="sunshine">#FFC93C</color>
+</resources>

@@ -1,10 +1,37 @@
 package com.kzaller.parlor.ui
 
+import android.app.Activity
 import android.content.Context
 import android.text.format.DateFormat
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.asComposePath
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.core.view.WindowCompat
+import androidx.graphics.shapes.CornerRounding
+import androidx.graphics.shapes.RoundedPolygon
+import androidx.graphics.shapes.star
+import androidx.graphics.shapes.toPath
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -25,8 +52,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -55,26 +81,58 @@ val Source.mark: Int
         Source.TEAMS -> R.drawable.brand_teams
     }
 
-/** The backdrop. Light falls from the top in the colour of whichever source you are looking at. */
+/** A band of colour with the page sitting on it as a rounded sheet. */
 @Composable
-fun LitRoom(source: Source?, modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
+fun Banded(band: Band, header: @Composable ColumnScope.() -> Unit, sheet: @Composable BoxScope.() -> Unit) {
     val room = LocalRoom.current
-    val light by animateColorAsState(room.lamp(source).bubble, tween(700), label = "room light")
-    Box(
-        modifier.fillMaxSize().drawBehind {
-            drawRect(room.ground)
-            val strength = if (room.dark) 0.26f else 0.34f
-            drawRect(
-                Brush.radialGradient(
-                    0f to light.copy(alpha = strength), 0.45f to light.copy(alpha = strength * 0.35f), 1f to Color.Transparent,
-                    center = Offset(size.width * 0.82f, -size.width * 0.12f),
-                    radius = size.width.coerceAtMost(size.height) * 1.15f,
-                ),
-            )
-        },
-        content = content,
-    )
+    StatusIcons(dark = band.ink.luminance() < 0.5f)
+    Column(Modifier.fillMaxSize().background(band.fill)) {
+        CompositionLocalProvider(LocalContentColor provides band.ink) {
+            Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)), content = header)
+        }
+        Box(
+            Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)).background(room.ground),
+            content = sheet,
+        )
+    }
 }
+
+/** Keeps the clock and battery readable over whatever colour is behind them. */
+@Composable
+private fun StatusIcons(dark: Boolean) {
+    val view = LocalView.current
+    LaunchedEffect(dark) {
+        val window = (view.context as? Activity)?.window ?: return@LaunchedEffect
+        WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = dark
+    }
+}
+
+/** Shrinks under your finger and bounces back. */
+@Composable
+fun Modifier.bouncy(source: InteractionSource): Modifier {
+    val pressed by source.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) 0.88f else 1f, spring(0.35f, Spring.StiffnessMedium), label = "bounce")
+    return graphicsLayer { scaleX = scale; scaleY = scale }
+}
+
+/** Rounded polygons from Google's graphics-shapes library, used as avatar outlines. */
+class PolygonShape(polygon: RoundedPolygon) : Shape {
+    private val path = polygon.normalized().toPath()
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+        val scaled = android.graphics.Path(path)
+        scaled.transform(android.graphics.Matrix().apply { setScale(size.width, size.height) })
+        return Outline.Generic(scaled.asComposePath())
+    }
+}
+
+val Cookie = PolygonShape(RoundedPolygon.star(9, innerRadius = 0.86f, rounding = CornerRounding(0.5f)))
+private val Clover = PolygonShape(RoundedPolygon.star(4, innerRadius = 0.72f, rounding = CornerRounding(0.42f)))
+private val Flower = PolygonShape(RoundedPolygon.star(6, innerRadius = 0.80f, rounding = CornerRounding(0.5f)))
+private val Scallop = PolygonShape(RoundedPolygon.star(12, innerRadius = 0.90f, rounding = CornerRounding(0.5f)))
+private val people = listOf(CircleShape, Cookie, RoundedCornerShape(percent = 34), Flower, Scallop, Clover)
+
+/** Everyone keeps the same shape for good, which makes them quicker to spot. */
+private fun shapeFor(c: Conversation): Shape = people[Math.floorMod(c.id.hashCode(), people.size)]
 
 @Composable
 fun Modifier.glass(haze: HazeState, shape: Shape): Modifier {
@@ -95,14 +153,15 @@ fun Avatar(c: Conversation, size: Dp, modifier: Modifier = Modifier, badge: Bool
     val room = LocalRoom.current
     val lamp = room.lamp(c.source)
     Box(modifier.size(size)) {
-        val shape = RoundedCornerShape(percent = 36)
-        val fill = lerp(room.raised, lamp.bubble, if (room.dark) 0.30f else 0.24f)
+        val shape = shapeFor(c)
+        // Without a badge it is sitting on a band of its own colour, and needs to stand off it.
+        val fill = if (badge) lerp(room.ground, lamp.bubble, if (room.dark) 0.42f else 0.26f) else room.ground
         Box(Modifier.fillMaxSize().clip(shape).background(fill), contentAlignment = Alignment.Center) {
             val initials = initials(c.title)
             if (initials == null) {
                 Icon(if (c.isGroup) Icons.Rounded.Group else Icons.Rounded.Person, null, Modifier.size(size * 0.46f), tint = room.ink)
             } else {
-                Text(initials, style = MaterialTheme.typography.headlineSmall, fontSize = (size.value * 0.36f).sp, color = room.ink)
+                Text(initials, style = MaterialTheme.typography.headlineSmall, fontSize = (size.value * 0.29f).sp, color = room.ink)
             }
             if (c.avatar != null) AsyncImage(c.avatar, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         }

@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -42,10 +44,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.kzaller.parlor.R
 import com.kzaller.parlor.data.Source
 
 data class SetupState(
@@ -71,19 +75,27 @@ class SetupActions(
 fun SetupScreen(state: SetupState, actions: SetupActions) {
     val room = LocalRoom.current
     var confirmForget by remember { mutableStateOf(false) }
-    LitRoom(null) {
+    val name = stringResource(R.string.app_name)
+    Banded(
+        room.band(null),
+        header = {
+            if (state.welcome) Text(
+                "All your chats,\none happy place", Modifier.padding(start = 22.dp, end = 22.dp, top = 36.dp, bottom = 28.dp).semantics { heading() },
+                style = MaterialTheme.typography.displaySmall,
+            ) else Row(Modifier.padding(start = 6.dp, end = 20.dp, top = 8.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(actions.done) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
+                Text("Settings", Modifier.semantics { heading() }, style = MaterialTheme.typography.displaySmall)
+            }
+        },
+    ) {
         Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).windowInsetsPadding(WindowInsets.safeDrawing).padding(bottom = 24.dp),
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)).padding(bottom = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Column(Modifier.widthIn(max = 560.dp).padding(horizontal = 20.dp)) {
-                if (!state.welcome) {
-                    IconButton(actions.done, Modifier.padding(top = 4.dp)) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
-                } else Spacer(Modifier.height(48.dp))
-                Text(if (state.welcome) "Everyone in one room" else "Settings", Modifier.semantics { heading() }, style = MaterialTheme.typography.displaySmall)
                 if (state.welcome) Text(
-                    "Parlor gathers your texts, Messenger and Discord into one inbox. It has no internet access, so your messages stay on this phone.",
-                    Modifier.padding(top = 12.dp), style = MaterialTheme.typography.bodyLarge, color = room.quiet,
+                    "$name gathers your texts, Messenger and Discord into one inbox. It has no internet access, so your messages stay on this phone.",
+                    Modifier.padding(top = 24.dp), style = MaterialTheme.typography.bodyLarge, color = room.quiet,
                 )
 
                 Section("Connect")
@@ -122,7 +134,7 @@ fun SetupScreen(state: SetupState, actions: SetupActions) {
     if (confirmForget) AlertDialog(
         onDismissRequest = { confirmForget = false },
         title = { Text("Clear saved messages?") },
-        text = { Text("Messenger, Discord and Teams history kept in Parlor is deleted for good, along with pins. Texts are copied in again from your phone. Nothing changes in the original apps.") },
+        text = { Text("Messenger, Discord and Teams history kept in $name is deleted for good, along with favorites. Texts are copied in again from your phone. Nothing changes in the original apps.") },
         confirmButton = { TextButton({ confirmForget = false; actions.forget() }) { Text("Clear messages", color = room.danger) } },
         dismissButton = { TextButton({ confirmForget = false }) { Text("Cancel") } },
     )
@@ -130,7 +142,7 @@ fun SetupScreen(state: SetupState, actions: SetupActions) {
 
 @Composable
 private fun Section(title: String) =
-    Text(title, Modifier.padding(top = 34.dp, bottom = 6.dp).semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
+    Text(title, Modifier.padding(top = 30.dp, bottom = 6.dp).semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
 
 @Composable
 private fun Access(title: String, body: String, allowed: Boolean, onAllow: () -> Unit) {
@@ -140,14 +152,14 @@ private fun Access(title: String, body: String, allowed: Boolean, onAllow: () ->
             Text(title, style = MaterialTheme.typography.titleMedium)
             Text(body, style = MaterialTheme.typography.bodyMedium, color = room.quiet)
         }
-        if (allowed) Icon(Icons.Rounded.CheckCircle, "Allowed", Modifier.padding(end = 12.dp).size(28.dp), tint = room.lamp(Source.TEXTS).light)
+        if (allowed) Icon(Icons.Rounded.CheckCircle, "Allowed", Modifier.padding(end = 12.dp).size(28.dp), tint = room.home.light)
         else Pill("Allow", onClick = onAllow)
     }
 }
 
 @Composable
 private fun Pill(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val lamp = LocalRoom.current.lamp(Source.TEXTS)
+    val lamp = LocalRoom.current.home
     Box(
         modifier.heightIn(min = 48.dp).clip(CircleShape).background(lamp.bubble).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 22.dp),
         contentAlignment = Alignment.Center,

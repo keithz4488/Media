@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -34,6 +33,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -85,6 +86,7 @@ class ChatActions(
     val retry: (Long) -> Unit = {},
     val openOriginal: () -> Unit = {},
     val seen: () -> Unit = {},
+    val favorite: (Boolean) -> Unit = {},
     val loadOlder: () -> Unit = {},
 )
 
@@ -97,7 +99,6 @@ fun ChatScreen(state: ChatState, actions: ChatActions) {
     val haze = remember { HazeState() }
     val list = rememberLazyListState()
     val density = LocalDensity.current
-    var topPx by remember { mutableIntStateOf(0) }
     var bottomPx by remember { mutableIntStateOf(0) }
 
     val newest = messages.firstOrNull()
@@ -110,10 +111,26 @@ fun ChatScreen(state: ChatState, actions: ChatActions) {
     val nearTop by remember { derivedStateOf { (list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= list.layoutInfo.totalItemsCount - 10 } }
     LaunchedEffect(nearTop, messages.size) { if (nearTop) actions.loadOlder() }
 
-    LitRoom(c.source) {
+    Banded(
+        LocalRoom.current.band(c.source),
+        header = {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                actions.back?.let { IconButton(it) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } }
+                Avatar(c, 46.dp, Modifier.padding(start = if (actions.back == null) 12.dp else 2.dp), badge = false)
+                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                    Text(c.title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(c.source.label, style = MaterialTheme.typography.labelMedium)
+                }
+                IconButton({ actions.favorite(!c.pinned) }) {
+                    Icon(if (c.pinned) Icons.Rounded.Star else Icons.Rounded.StarBorder, if (c.pinned) "Remove from favorites" else "Add to favorites")
+                }
+                IconButton(actions.openOriginal) { Icon(Icons.AutoMirrored.Rounded.OpenInNew, "Open in ${appName(c.source)}", Modifier.size(20.dp)) }
+            }
+        },
+    ) {
         LazyColumn(
             Modifier.fillMaxSize().hazeSource(haze), state = list, reverseLayout = true,
-            contentPadding = with(density) { PaddingValues(start = 14.dp, end = 14.dp, top = topPx.toDp() + 12.dp, bottom = bottomPx.toDp() + 8.dp) },
+            contentPadding = with(density) { PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = bottomPx.toDp() + 8.dp) },
         ) {
             itemsIndexed(messages, key = { _, m -> m.id }) { i, m ->
                 val older = messages.getOrNull(i + 1)
@@ -132,20 +149,6 @@ fun ChatScreen(state: ChatState, actions: ChatActions) {
                     )
                 }
             }
-        }
-
-        Row(
-            Modifier.align(Alignment.TopCenter).onSizeChanged { topPx = it.height }.statusBarsPadding().padding(horizontal = 10.dp, vertical = 8.dp)
-                .fillMaxWidth().glass(haze, RoundedCornerShape(28.dp)).padding(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            actions.back?.let { IconButton(it) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } }
-            Avatar(c, 40.dp, Modifier.padding(start = if (actions.back == null) 6.dp else 0.dp), badge = false)
-            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                Text(c.title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(c.source.label, style = MaterialTheme.typography.labelMedium, color = LocalRoom.current.lamp(c.source).light)
-            }
-            IconButton(actions.openOriginal) { Icon(Icons.AutoMirrored.Rounded.OpenInNew, "Open in ${appName(c.source)}", Modifier.size(20.dp)) }
         }
 
         Box(
@@ -167,7 +170,7 @@ private fun together(a: Message, b: Message) = a.fromMe == b.fromMe && a.sender 
 private fun Bubble(m: Message, source: Source, group: Boolean, joinsOlder: Boolean, joinsNewer: Boolean, onRetry: () -> Unit) {
     val room = LocalRoom.current
     val lamp = room.lamp(source)
-    val big = 22.dp
+    val big = 24.dp
     val small = 7.dp
     val shape = if (m.fromMe) RoundedCornerShape(big, if (joinsOlder) small else big, if (joinsNewer) small else big, big)
     else RoundedCornerShape(if (joinsOlder) small else big, big, big, if (joinsNewer) small else big)
