@@ -60,6 +60,7 @@ Settings > Apps > Textris > three dots > **Allow restricted settings**, then try
 - [Coil](https://github.com/coil-kt/coil), image loading (Apache 2.0)
 - [Retro Grid](https://magicui.design/docs/components/retro-grid) from Magic UI, redrawn for Compose (MIT)
 - [Pixelarticons](https://github.com/halfmage/pixelarticons) by Gerrit Halfmann, the sprites (MIT)
+- [Tabler Icons](https://github.com/tabler/tabler-icons) by Paweł Kuna, the bubble in the app icon (MIT)
 - [Instrument Sans](https://github.com/Instrument/instrument-sans), Audiowide, Pixelify Sans, Press Start 2P, VT323, Silkscreen and Jersey 10, from [Google Fonts](https://github.com/google/fonts) (OFL, see `licenses/`)
 - [msgvault](https://github.com/kenn-io/msgvault) and [discord-data](https://pypi.org/project/discord-data/), for what the export files look like
 - [Simple Icons](https://simpleicons.org) for the app marks (CC0) and [Material icons](https://github.com/google/material-design-icons) (Apache 2.0)

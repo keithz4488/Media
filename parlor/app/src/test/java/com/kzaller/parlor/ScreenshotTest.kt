@@ -1,7 +1,19 @@
 package com.kzaller.parlor
 
 import android.app.Application
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.colorResource
+import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.width
@@ -136,6 +148,15 @@ class ScreenshotTest {
     @Test fun chatNoReply() = shoot("chat-noreply") { ChatScreen(chat(Source.DISCORD, Route.NONE), ChatActions(back = {})) }
     @Config(qualifiers = "w800dp-h890dp-xhdpi")
     @Test fun welcomeUnfolded() = shoot("welcome-unfolded", dark = false) { SetupScreen(SetupState(true, false, false, enabled, false), SetupActions()) }
+    /** The launcher shows the middle 72 of the icon's 108, cut to its own shape. */
+    @Config(qualifiers = "w360dp-h200dp-xhdpi")
+    @Test fun launcherIcon() = shoot("icon") {
+        Row(Modifier.background(Color(0xFF16357A)).padding(16.dp), horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
+            for (size in listOf(160, 56, 36)) Box(Modifier.size(size.dp).clip(RoundedCornerShape(30)).background(colorResource(R.color.icon)), contentAlignment = Alignment.Center) {
+                Image(painterResource(R.drawable.ic_launcher_fg), null, Modifier.requiredSize((size * 1.5f).dp))
+            }
+        }
+    }
     @Test fun welcome() = shoot("welcome") { SetupScreen(SetupState(true, true, false, enabled, false), SetupActions()) }
 
     @Test fun blocksInbox() = shoot("theme-blocks", dark = false, theme = GameTheme.BLOCKS) { Inbox() }
