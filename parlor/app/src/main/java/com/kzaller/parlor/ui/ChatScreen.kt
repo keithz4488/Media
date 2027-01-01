@@ -24,8 +24,6 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -154,7 +152,7 @@ fun ChatScreen(state: ChatState, actions: ChatActions) {
         Box(
             Modifier.align(Alignment.BottomCenter).onSizeChanged { bottomPx = it.height }
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)).padding(horizontal = 10.dp, vertical = 8.dp)
-                .fillMaxWidth().glass(haze, RoundedCornerShape(28.dp)),
+                .fillMaxWidth().glass(haze, PixelShape(4, 4.dp)),
         ) {
             if (state.route == Route.NONE) CannotReply(c.source, c.isGroup, actions.openOriginal)
             else Composer(c.id, c.source, state.route, actions.send)
@@ -170,10 +168,9 @@ private fun together(a: Message, b: Message) = a.fromMe == b.fromMe && a.sender 
 private fun Bubble(m: Message, source: Source, group: Boolean, joinsOlder: Boolean, joinsNewer: Boolean, onRetry: () -> Unit) {
     val room = LocalRoom.current
     val lamp = room.lamp(source)
-    val big = 24.dp
-    val small = 7.dp
-    val shape = if (m.fromMe) RoundedCornerShape(big, if (joinsOlder) small else big, if (joinsNewer) small else big, big)
-    else RoundedCornerShape(if (joinsOlder) small else big, big, big, if (joinsNewer) small else big)
+    val above = if (joinsOlder) 1 else 3
+    val below = if (joinsNewer) 1 else 3
+    val shape = if (m.fromMe) PixelShape(3, above, below, 3) else PixelShape(above, 3, 3, below)
     Column(
         Modifier.fillMaxWidth().padding(top = if (joinsOlder) 3.dp else 12.dp),
         horizontalAlignment = if (m.fromMe) Alignment.End else Alignment.Start,
@@ -199,7 +196,7 @@ private fun Bubble(m: Message, source: Source, group: Boolean, joinsOlder: Boole
         if (m.delivery == Delivery.FAILED) {
             Text(
                 "Not sent. Tap to try again.",
-                Modifier.clip(CircleShape).clickable(role = Role.Button, onClick = onRetry).padding(horizontal = 12.dp, vertical = 14.dp),
+                Modifier.clip(PixelShape(2, 4.dp)).clickable(role = Role.Button, onClick = onRetry).padding(horizontal = 12.dp, vertical = 14.dp),
                 style = MaterialTheme.typography.labelMedium, color = room.danger,
             )
         } else if (!joinsNewer) {
@@ -243,7 +240,7 @@ private fun Composer(chatId: String, source: Source, route: Route, onSend: (Stri
         val ready = draft.isNotBlank()
         val fill by animateColorAsState(if (ready) lamp.bubble else room.line, label = "send")
         Box(
-            Modifier.size(48.dp).clip(CircleShape).background(fill).clickable(ready, role = Role.Button) { onSend(draft); draft = "" },
+            Modifier.size(48.dp).clip(PixelShape(2, 4.dp)).background(fill).clickable(ready, role = Role.Button) { onSend(draft); draft = "" },
             contentAlignment = Alignment.Center,
         ) { Icon(Icons.Rounded.ArrowUpward, "Send", tint = if (ready) lamp.onBubble else room.quiet) }
     }
@@ -262,7 +259,7 @@ private fun CannotReply(source: Source, group: Boolean, onOpen: () -> Unit) {
             Modifier.weight(1f).padding(end = 12.dp), style = MaterialTheme.typography.bodyMedium, color = LocalRoom.current.quiet,
         )
         Box(
-            Modifier.heightIn(min = 48.dp).clip(CircleShape).background(lamp.bubble).clickable(role = Role.Button, onClick = onOpen).padding(horizontal = 18.dp),
+            Modifier.heightIn(min = 48.dp).clip(PixelShape(2, 4.dp)).background(lamp.bubble).clickable(role = Role.Button, onClick = onOpen).padding(horizontal = 18.dp),
             contentAlignment = Alignment.Center,
         ) { Text(if (source == Source.TEXTS) "Open app" else "Open ${source.label}", style = MaterialTheme.typography.labelLarge, color = lamp.onBubble) }
     }

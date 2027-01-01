@@ -40,8 +40,6 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -63,6 +61,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -74,9 +73,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
@@ -184,16 +181,27 @@ fun InboxScreen(state: InboxState, actions: InboxActions, selected: String? = nu
                     }
                 }
             }
+            // Reading the last unread chat clears the line.
+            val waiting = state.unreadChats(null)
+            var before by rememberSaveable { mutableIntStateOf(0) }
+            var clearing by remember { mutableStateOf(false) }
+            LaunchedEffect(waiting, state.loading) {
+                if (state.loading) return@LaunchedEffect
+                if (waiting > 0) clearing = false else if (before > 0) clearing = true
+                before = waiting
+            }
+            if (clearing) LineClear({ clearing = false }, Modifier.align(Alignment.TopCenter).padding(top = 8.dp))
+
             actions.newText?.let { start ->
                 val lamp = room.lamp(Source.TEXTS)
                 val press = remember { MutableInteractionSource() }
                 Box(
-                    Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(20.dp).size(72.dp).bouncy(press)
+                    Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(20.dp).size(68.dp).bouncy(press)
                         .clickable(press, indication = null, role = Role.Button, onClick = start),
                     contentAlignment = Alignment.Center,
                 ) {
-                    // Rolls along as you swipe between tabs.
-                    Box(Modifier.fillMaxSize().graphicsLayer { rotationZ = at * 80f }.background(lamp.bubble, Cookie))
+                    // Turns a quarter with each tab you swipe past, like a piece in play.
+                    Box(Modifier.fillMaxSize().graphicsLayer { rotationZ = at * 90f }.clip(PixelShape(1, 6.dp)).background(lamp.bubble).bevel(6.dp))
                     Icon(Icons.Rounded.Edit, "New text", tint = lamp.onBubble)
                 }
             }
@@ -216,13 +224,9 @@ private fun Tabs(state: InboxState, selected: Int, band: Band, onSelect: (Int) -
             val grow by animateFloatAsState(if (on) 1f else 0f, spring(0.55f, Spring.StiffnessMediumLow), label = "tab")
             val label = tab?.label ?: "All"
             Row(
-                Modifier.height(48.dp).clip(CircleShape)
-                    .drawBehind {
-                        val w = size.width * (0.7f + 0.3f * grow)
-                        if (grow > 0.01f) drawRoundRect(
-                            band.chip.copy(alpha = grow.coerceIn(0f, 1f)), Offset((size.width - w) / 2, 0f), Size(w, size.height), CornerRadius(size.height / 2),
-                        )
-                    }
+                Modifier.height(48.dp).clip(PixelShape(2, 4.dp))
+                    // Drops in from above.
+                    .drawBehind { if (grow > 0.01f) drawRect(band.chip, Offset(0f, size.height * (grow - 1f)), size) }
                     .selectable(on, role = Role.Tab) { onSelect(i) }
                     .semantics { contentDescription = if (unread > 0) "$label, $unread unread" else label }
                     .padding(horizontal = if (on) 15.dp else 10.dp),
@@ -231,9 +235,9 @@ private fun Tabs(state: InboxState, selected: Int, band: Band, onSelect: (Int) -
                 val ink = if (on) band.onChip else band.ink
                 if (tab != null) Icon(painterResource(tab.mark), null, Modifier.padding(end = 7.dp).size(19.dp), tint = ink)
                 Text(label, style = MaterialTheme.typography.labelLarge, color = ink, maxLines = 1)
-                if (unread > 0 && !on) Box(Modifier.padding(start = 5.dp, bottom = 10.dp).size(7.dp).background(ink, CircleShape))
+                if (unread > 0 && !on) Box(Modifier.padding(start = 5.dp, bottom = 10.dp).size(7.dp).background(ink))
                 if (unread > 0 && on) Box(
-                    Modifier.padding(start = 7.dp).heightIn(min = 20.dp).widthIn(min = 20.dp).background(ink, CircleShape).padding(horizontal = 5.dp),
+                    Modifier.padding(start = 7.dp).heightIn(min = 20.dp).widthIn(min = 20.dp).background(ink, PixelShape(1)).padding(horizontal = 5.dp),
                     contentAlignment = Alignment.Center,
                 ) { Text("$unread", style = MaterialTheme.typography.labelSmall, color = band.chip) }
             }
@@ -252,7 +256,7 @@ private fun ChatList(
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 14.dp, bottom = bottom + 110.dp)) {
             if (hint) item(key = "hint") {
                 Row(
-                    Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp).fillMaxWidth().background(LocalRoom.current.raised, RoundedCornerShape(24.dp)).padding(16.dp),
+                    Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp).fillMaxWidth().background(LocalRoom.current.raised, PixelShape(3, 4.dp)).padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(Icons.Rounded.Star, null, tint = LocalRoom.current.home.light)
@@ -292,7 +296,7 @@ private fun SearchField(query: String, onQuery: (String) -> Unit, onClose: () ->
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
     Row(
-        Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 16.dp).fillMaxWidth().clip(CircleShape).background(room.ground).padding(start = 18.dp, end = 4.dp),
+        Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 16.dp).fillMaxWidth().clip(PixelShape(1)).background(room.ground).padding(start = 18.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(Icons.Rounded.Search, null, tint = room.quiet)
@@ -321,8 +325,8 @@ private fun Favorite(row: InboxRow, modifier: Modifier, onClick: () -> Unit, onH
         Box {
             Avatar(c, 72.dp)
             if (row.unread > 0) Box(
-                Modifier.align(Alignment.TopEnd).offset(6.dp, (-4).dp).background(room.ground, CircleShape).padding(3.dp)
-                    .heightIn(min = 24.dp).widthIn(min = 24.dp).background(lamp.bubble, CircleShape).padding(horizontal = 6.dp)
+                Modifier.align(Alignment.TopEnd).offset(6.dp, (-4).dp).background(room.ground, PixelShape(1)).padding(3.dp)
+                    .heightIn(min = 24.dp).widthIn(min = 24.dp).background(lamp.bubble, PixelShape(1)).padding(horizontal = 6.dp)
                     .semantics { contentDescription = "${row.unread} unread" },
                 contentAlignment = Alignment.Center,
             ) { Text(if (row.unread > 99) "99+" else "${row.unread}", style = MaterialTheme.typography.labelSmall, color = lamp.onBubble) }
@@ -338,7 +342,7 @@ private fun Favorite(row: InboxRow, modifier: Modifier, onClick: () -> Unit, onH
 private fun Empty(tab: Source?, title: String, body: String) {
     val lamp = LocalRoom.current.lamp(tab)
     Column(Modifier.fillMaxWidth().padding(horizontal = 36.dp, vertical = 48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(132.dp).background(lamp.bubble, Cookie), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(120.dp).clip(PixelShape(1, 10.dp)).background(lamp.bubble).bevel(10.dp), contentAlignment = Alignment.Center) {
             Icon(painterResource((tab ?: Source.TEXTS).mark), null, Modifier.size(54.dp), tint = lamp.onBubble)
         }
         Text(title, Modifier.padding(top = 26.dp, bottom = 8.dp), style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
@@ -354,7 +358,7 @@ private fun ChatRow(row: InboxRow, selected: Boolean, modifier: Modifier, onClic
     val unread = row.unread > 0
     val fill by animateColorAsState(if (selected) room.raised else Color.Transparent, label = "selected")
     Row(
-        modifier.fillMaxWidth().padding(horizontal = 8.dp).clip(RoundedCornerShape(24.dp)).background(fill)
+        modifier.fillMaxWidth().padding(horizontal = 8.dp).clip(PixelShape(3, 4.dp)).background(fill)
             .combinedClickable(onClick = onClick, onLongClick = onHold, onLongClickLabel = "Chat options")
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -383,7 +387,7 @@ private fun ChatRow(row: InboxRow, selected: Boolean, modifier: Modifier, onClic
                 if (unread) {
                     val lamp = room.lamp(c.source)
                     Box(
-                        Modifier.padding(start = 10.dp).heightIn(min = 22.dp).widthIn(min = 22.dp).background(lamp.bubble, CircleShape)
+                        Modifier.padding(start = 10.dp).heightIn(min = 22.dp).widthIn(min = 22.dp).background(lamp.bubble, PixelShape(1))
                             .padding(horizontal = 6.dp).semantics { contentDescription = "${row.unread} unread" },
                         contentAlignment = Alignment.Center,
                     ) { Text(if (row.unread > 99) "99+" else "${row.unread}", style = MaterialTheme.typography.labelSmall, color = lamp.onBubble) }

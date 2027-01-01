@@ -21,8 +21,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -79,10 +77,13 @@ fun SetupScreen(state: SetupState, actions: SetupActions) {
     Banded(
         room.band(null),
         header = {
-            if (state.welcome) Text(
-                "All your chats,\none happy place", Modifier.padding(start = 22.dp, end = 22.dp, top = 36.dp, bottom = 28.dp).semantics { heading() },
-                style = MaterialTheme.typography.displaySmall,
-            ) else Row(Modifier.padding(start = 6.dp, end = 20.dp, top = 8.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (state.welcome) Row(Modifier.padding(start = 22.dp, end = 22.dp, top = 32.dp, bottom = 28.dp), verticalAlignment = Alignment.CenterVertically) {
+                BlockBubble(104.dp)
+                Column(Modifier.padding(start = 20.dp)) {
+                    Text(name, Modifier.semantics { heading() }, style = MaterialTheme.typography.displaySmall)
+                    Text("All your chats, neatly stacked", style = MaterialTheme.typography.titleMedium)
+                }
+            } else Row(Modifier.padding(start = 6.dp, end = 20.dp, top = 8.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(actions.done) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
                 Text("Settings", Modifier.semantics { heading() }, style = MaterialTheme.typography.displaySmall)
             }
@@ -121,12 +122,12 @@ fun SetupScreen(state: SetupState, actions: SetupActions) {
                     Section("Storage")
                     Text(
                         "Clear saved messages",
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable { confirmForget = true }.padding(vertical = 16.dp),
+                        Modifier.fillMaxWidth().clip(PixelShape(2, 4.dp)).clickable { confirmForget = true }.padding(vertical = 16.dp),
                         style = MaterialTheme.typography.titleMedium, color = room.danger,
                     )
                 } else {
                     Spacer(Modifier.height(28.dp))
-                    Pill("Open my inbox", Modifier.fillMaxWidth(), actions.done)
+                    Pill("Press start", Modifier.fillMaxWidth(), actions.done)
                 }
             }
         }
@@ -161,7 +162,7 @@ private fun Access(title: String, body: String, allowed: Boolean, onAllow: () ->
 private fun Pill(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val lamp = LocalRoom.current.home
     Box(
-        modifier.heightIn(min = 48.dp).clip(CircleShape).background(lamp.bubble).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 22.dp),
+        modifier.heightIn(min = 48.dp).clip(PixelShape(2, 4.dp)).background(lamp.bubble).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 22.dp),
         contentAlignment = Alignment.Center,
     ) { Text(label, style = MaterialTheme.typography.labelLarge, color = lamp.onBubble) }
 }
@@ -171,10 +172,10 @@ private fun Toggle(title: String, body: String?, on: Boolean, source: Source?, o
     val room = LocalRoom.current
     val lamp = room.lamp(source)
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).toggleable(on, role = Role.Switch, onValueChange = onChange).padding(vertical = 10.dp),
+        Modifier.fillMaxWidth().clip(PixelShape(2, 4.dp)).toggleable(on, role = Role.Switch, onValueChange = onChange).padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (source != null) Box(Modifier.padding(end = 14.dp).size(36.dp).background(lamp.bubble, RoundedCornerShape(percent = 36)), contentAlignment = Alignment.Center) {
+        if (source != null) Box(Modifier.padding(end = 14.dp).size(36.dp).background(lamp.bubble, PixelShape(2, across = 12)), contentAlignment = Alignment.Center) {
             Icon(painterResource(source.mark), null, Modifier.size(19.dp), tint = lamp.onBubble)
         }
         Column(Modifier.weight(1f).padding(end = 16.dp)) {

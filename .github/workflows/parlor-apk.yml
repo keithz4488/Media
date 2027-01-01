@@ -1,4 +1,4 @@
-name: Parlor APK
+name: Textris APK
 
 on:
   push:
@@ -59,16 +59,16 @@ jobs:
           gradle assembleRelease --no-daemon --stacktrace
           # An unsigned build cannot be installed, so never publish one.
           test -f app/build/outputs/apk/release/app-release.apk
-          cp app/build/outputs/apk/release/app-release.apk "../parlor-build-${BUILD_NUMBER}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "../textris-build-${BUILD_NUMBER}.apk"
 
       - name: Create release
         uses: softprops/action-gh-release@v2
         with:
           # Shelf's clean-up only touches "build-N" tags, so these are left alone.
-          tag_name: parlor-build-${{ github.run_number }}
-          name: Parlor build ${{ github.run_number }}
+          tag_name: textris-build-${{ github.run_number }}
+          name: Textris build ${{ github.run_number }}
           target_commitish: ${{ github.sha }}
           make_latest: false
           body: Open this page on your phone, tap the .apk below, and install.
-          files: parlor-build-${{ github.run_number }}.apk
+          files: textris-build-${{ github.run_number }}.apk
           fail_on_unmatched_files: true

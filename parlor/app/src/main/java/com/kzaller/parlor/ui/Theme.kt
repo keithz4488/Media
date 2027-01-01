@@ -83,8 +83,8 @@ val LocalRoom = staticCompositionLocalOf { Night }
 
 // Fixed weights cut from the variable originals, so every phone draws them the same.
 private val Display = FontFamily(
-    Font(R.font.unbounded_500, FontWeight(500)),
-    Font(R.font.unbounded_700, FontWeight(700)),
+    Font(R.font.pixelify_sans_500, FontWeight(500)),
+    Font(R.font.pixelify_sans_700, FontWeight(700)),
 )
 private val Body = FontFamily(
     Font(R.font.instrument_sans_400, FontWeight(400)),
@@ -96,8 +96,8 @@ private val Type = Typography().run {
     fun TextStyle.body(size: Int, line: Int, weight: Int = 400) =
         copy(fontFamily = Body, fontSize = size.sp, lineHeight = line.sp, fontWeight = FontWeight(weight), letterSpacing = 0.sp)
     Typography(
-        displaySmall = displaySmall.copy(fontFamily = Display, fontWeight = FontWeight(700), fontSize = 28.sp, lineHeight = 36.sp, letterSpacing = (-0.8).sp),
-        headlineSmall = headlineSmall.copy(fontFamily = Display, fontWeight = FontWeight(500), fontSize = 18.sp, lineHeight = 25.sp, letterSpacing = (-0.3).sp),
+        displaySmall = displaySmall.copy(fontFamily = Display, fontWeight = FontWeight(700), fontSize = 36.sp, lineHeight = 40.sp, letterSpacing = 0.sp),
+        headlineSmall = headlineSmall.copy(fontFamily = Display, fontWeight = FontWeight(500), fontSize = 22.sp, lineHeight = 27.sp, letterSpacing = 0.sp),
         titleMedium = titleMedium.body(17, 22, 600),
         bodyLarge = bodyLarge.body(16, 22),
         bodyMedium = bodyMedium.body(15, 20),

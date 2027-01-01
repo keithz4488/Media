@@ -20,18 +20,10 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.ui.graphics.Outline
-import androidx.compose.ui.graphics.asComposePath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.view.WindowCompat
-import androidx.graphics.shapes.CornerRounding
-import androidx.graphics.shapes.RoundedPolygon
-import androidx.graphics.shapes.star
-import androidx.graphics.shapes.toPath
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -39,8 +31,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Person
@@ -52,7 +42,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -91,7 +80,7 @@ fun Banded(band: Band, header: @Composable ColumnScope.() -> Unit, sheet: @Compo
             Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)), content = header)
         }
         Box(
-            Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)).background(room.ground),
+            Modifier.fillMaxWidth().weight(1f).clip(PixelShape(5, 5, 0, 0, 4.dp)).background(room.ground),
             content = sheet,
         )
     }
@@ -115,23 +104,8 @@ fun Modifier.bouncy(source: InteractionSource): Modifier {
     return graphicsLayer { scaleX = scale; scaleY = scale }
 }
 
-/** Rounded polygons from Google's graphics-shapes library, used as avatar outlines. */
-class PolygonShape(polygon: RoundedPolygon) : Shape {
-    private val path = polygon.normalized().toPath()
-    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
-        val scaled = android.graphics.Path(path)
-        scaled.transform(android.graphics.Matrix().apply { setScale(size.width, size.height) })
-        return Outline.Generic(scaled.asComposePath())
-    }
-}
-
-val Cookie = PolygonShape(RoundedPolygon.star(9, innerRadius = 0.86f, rounding = CornerRounding(0.5f)))
-private val Clover = PolygonShape(RoundedPolygon.star(4, innerRadius = 0.72f, rounding = CornerRounding(0.42f)))
-private val Flower = PolygonShape(RoundedPolygon.star(6, innerRadius = 0.80f, rounding = CornerRounding(0.5f)))
-private val Scallop = PolygonShape(RoundedPolygon.star(12, innerRadius = 0.90f, rounding = CornerRounding(0.5f)))
-private val people = listOf(CircleShape, Cookie, RoundedCornerShape(percent = 34), Flower, Scallop, Clover)
-
-/** Everyone keeps the same shape for good, which makes them quicker to spot. */
+/** Everyone keeps the same outline for good, which makes them quicker to spot. */
+private val people = listOf(PixelShape(4, across = 13), PixelShape(2, across = 12), PixelShape(1, across = 9), PixelShape(3, 1, 3, 1, across = 12))
 private fun shapeFor(c: Conversation): Shape = people[Math.floorMod(c.id.hashCode(), people.size)]
 
 @Composable
@@ -161,14 +135,14 @@ fun Avatar(c: Conversation, size: Dp, modifier: Modifier = Modifier, badge: Bool
             if (initials == null) {
                 Icon(if (c.isGroup) Icons.Rounded.Group else Icons.Rounded.Person, null, Modifier.size(size * 0.46f), tint = room.ink)
             } else {
-                Text(initials, style = MaterialTheme.typography.headlineSmall, fontSize = (size.value * 0.29f).sp, color = room.ink)
+                Text(initials, style = MaterialTheme.typography.headlineSmall, fontSize = (size.value * 0.40f).sp, color = room.ink)
             }
             if (c.avatar != null) AsyncImage(c.avatar, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         }
         if (badge) {
             Box(
                 Modifier.align(Alignment.BottomEnd).offset(4.dp, 4.dp).size(size * 0.40f)
-                    .background(room.ground, CircleShape).padding(2.dp).background(lamp.bubble, CircleShape),
+                    .background(room.ground, PixelShape(2, across = 10)).padding(2.5.dp).background(lamp.bubble, PixelShape(2, across = 10)),
                 contentAlignment = Alignment.Center,
             ) { Icon(painterResource(c.source.mark), null, Modifier.size(size * 0.20f), tint = lamp.onBubble) }
         }

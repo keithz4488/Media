@@ -6,6 +6,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.assertIsDisplayed
@@ -112,6 +115,18 @@ class ScreenshotTest {
     }
     @Test fun inboxNoFavorites() = shoot("inbox-hint") {
         InboxScreen(buildInbox(people.map { it.copy(conversation = it.conversation.copy(pinned = false, lastText = it.conversation.lastText.ifEmpty { "See you then" })) }, "", false, enabled), InboxActions(newText = {}))
+    }
+    @Test fun readingTheLastUnreadChatClearsTheLine() {
+        var rows by mutableStateOf(people)
+        compose.setContent { ParlorTheme(true) { InboxScreen(buildInbox(rows, "", false, enabled), InboxActions(newText = {})) } }
+        compose.onNodeWithText("Line clear", substring = true).assertDoesNotExist()
+        compose.mainClock.autoAdvance = false
+        compose.runOnUiThread { rows = people.map { it.copy(unread = 0) } }
+        repeat(14) { compose.mainClock.advanceTimeBy(100); compose.waitForIdle() }
+        compose.onNodeWithText("Line clear", substring = true).assertIsDisplayed()
+        save("line-clear")
+        repeat(20) { compose.mainClock.advanceTimeBy(100); compose.waitForIdle() }
+        compose.onNodeWithText("Line clear", substring = true).assertDoesNotExist()
     }
     @Test fun inboxEmpty() = shoot("inbox-empty") { InboxScreen(buildInbox(emptyList(), "", false, Source.entries.toSet()), InboxActions(newText = {})) }
     @Test fun chatMessenger() = shoot("chat-messenger") { ChatScreen(chat(Source.MESSENGER, Route.APP_REPLY), ChatActions(back = {})) }

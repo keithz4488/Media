@@ -1,4 +1,6 @@
-# Parlor
+# Textris
+
+Formerly Parlor: the folder and the app id (`com.kzaller.parlor`) keep that name so updates install over it.
 
 One Android inbox for texts, Messenger, Discord and (switch it on in Settings) Teams.
 
@@ -10,7 +12,7 @@ One Android inbox for texts, Messenger, Discord and (switch it on in Settings) T
 | RCS, Messenger, Discord, Teams | Their notifications, from install onwards | Through the notification's own inline reply |
 
 There are no logins. Messenger and Teams offer no usable API for personal chats, and Discord bans
-accounts used through unofficial clients, so Parlor only uses what Android already shows you.
+accounts used through unofficial clients, so Textris only uses what Android already shows you.
 It has no `INTERNET` permission: messages are stored on the phone and cannot be sent elsewhere by it.
 
 What follows from that:
@@ -21,12 +23,12 @@ What follows from that:
 - You cannot start a new Messenger, Discord or Teams chat from here, only answer one. After a
   restart, an old chat can be answered again once its next message arrives.
 - Group texts can only be answered through the notification.
-- Parlor does not notify you itself; the original apps still do.
+- Textris does not notify you itself; the original apps still do.
 
 ## Installing
 
 Android blocks sensitive access for apps installed outside the Play Store. If "Allow" is greyed out:
-Settings > Apps > Parlor > three dots > **Allow restricted settings**, then try again.
+Settings > Apps > Textris > three dots > **Allow restricted settings**, then try again.
 
 ## Building
 
@@ -37,6 +39,5 @@ Settings > Apps > Parlor > three dots > **Allow restricted settings**, then try 
 
 - [Haze](https://github.com/chrisbanes/haze) by Chris Banes, the glass blur (Apache 2.0)
 - [Coil](https://github.com/coil-kt/coil), image loading (Apache 2.0)
-- [graphics-shapes](https://developer.android.com/jetpack/androidx/releases/graphics) by Google, the avatar shapes (Apache 2.0)
-- [Unbounded](https://github.com/googlefonts/unbounded) and [Instrument Sans](https://github.com/Instrument/instrument-sans) (OFL, see `licenses/`)
+- [Pixelify Sans](https://github.com/eifetx/Pixelify-Sans) and [Instrument Sans](https://github.com/Instrument/instrument-sans) (OFL, see `licenses/`)
 - [Simple Icons](https://simpleicons.org) for the app marks (CC0) and [Material icons](https://github.com/google/material-design-icons) (Apache 2.0)
