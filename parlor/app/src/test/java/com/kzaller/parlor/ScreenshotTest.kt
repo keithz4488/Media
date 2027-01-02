@@ -141,7 +141,7 @@ class ScreenshotTest {
     @Test fun inboxEmpty() = shoot("inbox-empty") { InboxScreen(buildInbox(emptyList(), "", false, Source.entries.toSet()), InboxActions(newText = {})) }
     @Test fun chatMessenger() = shoot("chat-messenger") { ChatScreen(chat(Source.MESSENGER, Route.APP_REPLY), ChatActions(back = {})) }
     @Test fun chatTextLight() = shoot("chat-text-light", dark = false) { ChatScreen(chat(Source.TEXTS, Route.SMS), ChatActions(back = {})) }
-    @Test fun chatNoReply() = shoot("chat-noreply") { ChatScreen(chat(Source.DISCORD, Route.NONE), ChatActions(back = {})) }
+    @Test fun chatNoReply() = shoot("chat-noreply") { ChatScreen(chat(Source.DISCORD, Route.HAND_OVER), ChatActions(back = {})) }
     @Config(qualifiers = "w800dp-h890dp-xhdpi")
     @Test fun welcomeUnfolded() = shoot("welcome-unfolded", dark = false) { SetupScreen(SetupState(true, false, false, enabled, false), SetupActions()) }
     @Test fun everyNewTheme() {
@@ -262,6 +262,16 @@ class ScreenshotTest {
     }
     @Test fun inboxMarks() = shoot("inbox-marks") {
         InboxScreen(buildInbox(people.map { r -> r.copy(conversation = r.conversation.let { if (it.id == "7") it.copy(draft = "running la") else if (it.id == "6") it.copy(mutedUntil = Long.MAX_VALUE) else it }) }, "", false, enabled), InboxActions(newText = {}))
+    }
+    @Test fun groupTextsCanAlwaysBeAnswered() {
+        val sent = mutableListOf<String>()
+        val base = chat(Source.TEXTS, Route.MMS)
+        compose.setContent { ParlorTheme { ChatScreen(base.copy(conversation = base.conversation.copy(isGroup = true, title = "Nora, Theo")), ChatActions(back = {}, send = { sent += it })) } }
+        compose.onNodeWithContentDescription("Group message").performTextInput("on our way")
+        save("group-text")
+        compose.onNodeWithContentDescription("Send").performClick()
+        compose.waitForIdle()
+        org.junit.Assert.assertEquals(listOf("on our way"), sent)
     }
     @Test fun welcome() = shoot("welcome") { SetupScreen(SetupState(true, true, false, enabled, false), SetupActions()) }
 

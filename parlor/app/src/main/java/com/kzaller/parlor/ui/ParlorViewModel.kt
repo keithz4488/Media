@@ -8,7 +8,6 @@ import androidx.lifecycle.viewModelScope
 import com.kzaller.parlor.ParlorApplication
 import com.kzaller.parlor.data.Attached
 import com.kzaller.parlor.data.Conversation
-import com.kzaller.parlor.data.takes
 import com.kzaller.parlor.data.InboxRow
 import com.kzaller.parlor.data.Message
 import com.kzaller.parlor.data.MessageStore
@@ -88,7 +87,7 @@ class ParlorViewModel(application: Application) : AndroidViewModel(application) 
         ) { c, messages, handles ->
             c?.let {
                 val newest = messages.firstOrNull { m -> !m.fromMe }
-                ChatState(it, messages, routeFor(it, handles[id], app.sender.smsAllowed(), newest != null && newest.providerKey == null)) { a -> handles[id]?.takes(a) == true }
+                ChatState(it, messages, routeFor(it, handles[id], app.sender.smsAllowed(), newest != null && newest.providerKey == null)) { a -> app.sender.takes(it, a) }
             }
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
@@ -138,9 +137,9 @@ class ParlorViewModel(application: Application) : AndroidViewModel(application) 
     /** Loads the open chat back as far as [m]. */
     fun reach(m: Message) = viewModelScope.launch { depth.value = maxOf(depth.value, dao.countSince(m.conversationId, m.at) + PAGE) }
 
-    /** Other chats that can be written to right now. */
+    /** Every other chat. */
     suspend fun targets(from: String): List<Conversation> = dao.recent().filter {
-        it.id != from && it.source in prefs.sources.value && routeFor(it, app.notifications.handles.value[it.id], app.sender.smsAllowed(), false) != Route.NONE
+        it.id != from && it.source in prefs.sources.value
     }
 
     private var carried: Pair<String, Attached>? = null
@@ -184,13 +183,14 @@ class ParlorViewModel(application: Application) : AndroidViewModel(application) 
 
     suspend fun attach(uri: android.net.Uri) = app.files.take(uri)
 
-    /** Sends [a] from here if the other app allows it. Otherwise returns how to open that app with it. */
+    /** Sends [a] from here if that can be done. Otherwise returns how to open the other app with it. */
     fun sendFile(c: Conversation, text: String, a: Attached): android.content.Intent? {
-        val handle = app.notifications.handles.value[c.id]
-        if (handle == null || !handle.takes(a)) return app.files.handOver(c, handle, a, text)
+        if (!app.sender.takes(c, a)) return handOver(c, text, a)
         app.scope.launch { app.sender.sendFile(c.id, text, a) }
         return null
     }
+
+    fun handOver(c: Conversation, text: String, a: Attached? = null) = app.files.handOver(c, app.notifications.handles.value[c.id], a, text)
 
     fun contentIntentFor(id: String) = app.notifications.handles.value[id]?.open
 

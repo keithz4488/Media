@@ -260,17 +260,17 @@ fun ChatScreen(state: ChatState, actions: ChatActions) {
                         style = MaterialTheme.typography.labelMedium, color = LocalRoom.current.quiet, textAlign = TextAlign.Center,
                     )
                     val quoted = remember(m.text, messages) { Replies.read(m.text)?.let { Replies.target(it, messages, i) } }
-                    SwipeToReply(state.route != Route.NONE, { replyTo = m }) { Bubble(
+                    SwipeToReply({ replyTo = m }) { Bubble(
                         m, c.source, c.isGroup,
                         joinsOlder = !newDay && together(older, m),
                         joinsNewer = newer != null && sameDay(m.at, newer.at) && together(m, newer),
                         reactions = folded.reactions[m.id].orEmpty(),
-                        onReact = if (state.route == Route.NONE) null else ({ actions.react(m, it) }),
+                        onReact = if (state.route == Route.HAND_OVER) null else ({ actions.react(m, it) }),
                         onMore = { pickFor = m },
                         onRetry = { actions.retry(m.id) },
                         onOpen = actions.openOriginal,
                         flash = m.id == flash,
-                        onReply = if (state.route == Route.NONE) null else ({ replyTo = m }),
+                        onReply = { replyTo = m },
                         onQuote = quoted?.let { q -> { target = q.id } },
                         onView = { viewing = m },
                         onForward = { forwarding = m },
@@ -292,8 +292,7 @@ fun ChatScreen(state: ChatState, actions: ChatActions) {
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)).padding(horizontal = 10.dp, vertical = 8.dp)
                 .fillMaxWidth().glass(haze, gameShape(4, 4.dp)),
         ) {
-            if (state.route == Route.NONE) CannotReply(c.source, c.isGroup, actions.openOriginal)
-            else Composer(c, state.route, state.takes, actions, replyTo) { replyTo = null }
+            Composer(c, state.route, state.takes, actions, replyTo) { replyTo = null }
         }
         search?.let { words ->
             Found(words, actions.find) { m -> actions.reach(m); target = m.id; search = null }
@@ -315,8 +314,7 @@ fun ChatScreen(state: ChatState, actions: ChatActions) {
 
 /** Swipe a message either way to answer it. */
 @Composable
-private fun SwipeToReply(on: Boolean, onReply: () -> Unit, content: @Composable () -> Unit) {
-    if (!on) return content()
+private fun SwipeToReply(onReply: () -> Unit, content: @Composable () -> Unit) {
     val haptic = LocalHapticFeedback.current
     val reply = SwipeAction(
         onSwipe = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); onReply() },
@@ -352,7 +350,7 @@ private fun together(a: Message, b: Message) = a.fromMe == b.fromMe && a.sender 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun Bubble(m: Message, source: Source, group: Boolean, joinsOlder: Boolean, joinsNewer: Boolean, reactions: List<Reaction>, onReact: ((String) -> Unit)?, onMore: () -> Unit, onRetry: () -> Unit, onOpen: () -> Unit,
-    flash: Boolean, onReply: (() -> Unit)?, onQuote: (() -> Unit)?, onView: () -> Unit, onForward: () -> Unit, onDelete: () -> Unit,
+    flash: Boolean, onReply: () -> Unit, onQuote: (() -> Unit)?, onView: () -> Unit, onForward: () -> Unit, onDelete: () -> Unit,
 ) {
     var timed by remember { mutableStateOf(false) }
     var revealed by remember { mutableStateOf(false) }
@@ -445,7 +443,7 @@ private fun words(text: String, source: Source, ink: Color, onReveal: (() -> Uni
 @Composable
 private fun MessageMenu(
     open: Boolean, close: () -> Unit, m: Message, mine: String?, source: Source, onReact: ((String) -> Unit)?, onMore: () -> Unit, onSelect: () -> Unit,
-    onReply: (() -> Unit)?, onForward: () -> Unit, onDelete: () -> Unit,
+    onReply: () -> Unit, onForward: () -> Unit, onDelete: () -> Unit,
 ) {
     val room = LocalRoom.current
     val clipboard = LocalClipboardManager.current
@@ -464,10 +462,10 @@ private fun MessageMenu(
                 Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall, color = room.quiet,
             )
         } else Text(
-            "You can react once this chat can be answered here.",
+            "You can react from here once their next message arrives.",
             Modifier.padding(horizontal = 16.dp, vertical = 8.dp).widthIn(max = 260.dp), style = MaterialTheme.typography.bodySmall, color = room.quiet,
         )
-        if (onReply != null) DropdownMenuItem({ Text("Reply") }, { close(); onReply() })
+        DropdownMenuItem({ Text("Reply") }, { close(); onReply() })
         DropdownMenuItem({ Text("Forward or share") }, { close(); onForward() })
         if (m.text.isNotEmpty()) {
             DropdownMenuItem({ Text("Copy") }, { clipboard.setText(AnnotatedString(Replies.body(m.text))); close() })
@@ -524,7 +522,7 @@ private fun Composer(c: Conversation, route: Route, takes: (Attached) -> Boolean
     }
     val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { take(it) }
     val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { take(it) }
-    val hint = if (route == Route.SMS) "Text message" else "Reply in ${if (source == Source.TEXTS) "Messages" else source.label}"
+    val hint = if (route == Route.SMS) "Text message" else if (route == Route.MMS) "Group message" else "Reply in ${if (source == Source.TEXTS) "Messages" else source.label}"
     Column(Modifier.padding(6.dp)) {
         replyTo?.let { m ->
             Row(Modifier.fillMaxWidth().padding(start = 6.dp, top = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -548,6 +546,9 @@ private fun Composer(c: Conversation, route: Route, takes: (Attached) -> Boolean
                 IconButton({ file = null }) { Icon(Icons.Rounded.Close, "Remove ${f.name}") }
             }
         }
+        if (route == Route.HAND_OVER && file == null && draft.text.isNotBlank()) Text(
+            "Opens $app to finish sending", Modifier.padding(start = 12.dp, top = 6.dp), style = MaterialTheme.typography.bodySmall, color = room.quiet,
+        )
         Row(verticalAlignment = Alignment.Bottom) {
             Box {
                 IconButton({ menu = true }, Modifier.size(48.dp)) { Icon(Icons.Rounded.Add, "Add a photo or file", tint = lamp.light) }
@@ -585,24 +586,5 @@ private fun Composer(c: Conversation, route: Route, takes: (Attached) -> Boolean
                 contentAlignment = Alignment.Center,
             ) { Icon(Icons.Rounded.ArrowUpward, "Send", tint = if (ready) lamp.onBubble else room.quiet) }
         }
-    }
-}
-
-@Composable
-private fun CannotReply(source: Source, group: Boolean, onOpen: () -> Unit) {
-    val lamp = LocalRoom.current.lamp(source)
-    Row(Modifier.padding(start = 18.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            when {
-                source != Source.TEXTS -> "You can reply here once their next message arrives."
-                group -> "Group texts can only be answered here just after a message arrives."
-                else -> "Allow sending texts in Settings to reply here."
-            },
-            Modifier.weight(1f).padding(end = 12.dp), style = MaterialTheme.typography.bodyMedium, color = LocalRoom.current.quiet,
-        )
-        Box(
-            Modifier.heightIn(min = 48.dp).clip(gameShape(2, 4.dp)).background(lamp.bubble).clickable(role = Role.Button, onClick = onOpen).padding(horizontal = 18.dp),
-            contentAlignment = Alignment.Center,
-        ) { Text(if (source == Source.TEXTS) "Open app" else "Open ${source.label}", style = MaterialTheme.typography.labelLarge, color = lamp.onBubble) }
     }
 }

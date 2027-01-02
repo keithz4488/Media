@@ -8,7 +8,7 @@ One Android inbox for texts, Messenger, Discord and (switch it on in Settings) T
 
 | Source | Reading | Replying |
 |---|---|---|
-| SMS / MMS | The phone's own message store, including history | As a normal SMS (one-to-one) |
+| SMS / MMS | The phone's own message store, including history | As a normal text, group text or picture message |
 | RCS, Messenger, Discord, Teams | Their notifications, from install onwards; older Messenger and Discord chats from an export file | Through the notification's own inline reply |
 
 There are no logins. Messenger and Teams offer no usable API for personal chats, and Discord bans
@@ -22,7 +22,8 @@ What follows from that:
 - What you write in the original apps usually does not appear here.
 - You cannot start a new Messenger, Discord or Teams chat from here, only answer one. After a
   restart, an old chat can be answered again once its next message arrives.
-- Group texts can only be answered through the notification.
+- RCS groups can only be answered through their notification, because the phone does not list who is in them.
+- Where Textris cannot send by itself, the message box opens the other app with your words ready to go.
 - Textris can alert you itself (Settings > Alerts). The original apps must keep notifying, silently if
   you like: switched off completely, their messages never reach Textris.
 
@@ -53,7 +54,8 @@ does the same with the sentences iPhones and Google Messages send.
 ## Pictures, GIFs and files
 
 The + button, or a GIF from the keyboard. If the other app's notification reply takes pictures, it goes out from
-here; otherwise that app opens with the file attached, and you press send there. A GIF someone sends you shows up
+here. Photos to texts always go out from here, shrunk to your carrier's limit. Otherwise that app opens with the file
+attached, and you press send there. A GIF someone sends you shows up
 when their app puts it in the notification, and offers to open that app when it does not.
 
 ## Replies and the rest
@@ -84,6 +86,7 @@ Settings > Apps > Textris > three dots > **Allow restricted settings**, then try
 
 - [Haze](https://github.com/chrisbanes/haze) by Chris Banes, the glass blur (Apache 2.0)
 - [swipe](https://github.com/saket/swipe) and [Telephoto](https://github.com/saket/telephoto) by Saket Narayan, swiping to reply and zooming photos (Apache 2.0)
+- [android-smsmms](https://github.com/klinker41/android-smsmms) by Jacob Klinker, packing group texts and pictures (Apache 2.0)
 - [Coil](https://github.com/coil-kt/coil), image loading (Apache 2.0)
 - [Retro Grid](https://magicui.design/docs/components/retro-grid) from Magic UI, redrawn for Compose (MIT)
 - [Pixelarticons](https://github.com/halfmage/pixelarticons) by Gerrit Halfmann, the sprites (MIT)

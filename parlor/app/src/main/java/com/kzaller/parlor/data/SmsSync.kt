@@ -63,6 +63,12 @@ class SmsSync(
         }
     }
 
+    /** Everyone in a group text. Empty if any of them is unknown, rather than leave someone out. */
+    suspend fun recipients(threadId: Long): List<String> = withContext(Dispatchers.IO) {
+        if (!permitted()) return@withContext emptyList()
+        runCatching { loadRecipients(whole = true)[threadId].orEmpty() }.getOrDefault(emptyList()).takeIf { all -> all.none { it.isBlank() || isRcsGroup(it) } }.orEmpty()
+    }
+
     /** Finds or starts the chat for a phone number. Returns its id. */
     suspend fun open(number: String): String? = withContext(Dispatchers.IO) {
         if (!permitted()) return@withContext null
@@ -211,7 +217,7 @@ class SmsSync(
         }
     }
 
-    private fun loadRecipients(): Map<Long, List<String>> {
+    private fun loadRecipients(whole: Boolean = false): Map<Long, List<String>> {
         val resolver = context.contentResolver
         val addresses = HashMap<String, String>()
         resolver.query(Uri.parse("content://mms-sms/canonical-addresses"), arrayOf("_id", "address"), null, null, null)?.use { c ->
@@ -221,7 +227,7 @@ class SmsSync(
         resolver.query(Uri.parse("content://mms-sms/conversations?simple=true"), arrayOf("_id", "recipient_ids"), null, null, null)?.use { c ->
             while (c.moveToNext()) {
                 threads[c.getLong(0)] = c.getString(1).orEmpty().split(' ')
-                    .mapNotNull { addresses[it]?.takeIf(String::isNotBlank) }
+                    .filter { it.isNotBlank() }.mapNotNull { id -> if (whole) addresses[id].orEmpty() else addresses[id]?.takeIf(String::isNotBlank) }
             }
         }
         return threads

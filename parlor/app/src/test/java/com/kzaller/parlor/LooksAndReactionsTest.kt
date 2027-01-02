@@ -36,6 +36,7 @@ class LooksAndReactionsTest {
         assertEquals("\u2764\uFE0F" to "see you", Reactions.read("Loved \u201Csee you\u201D"))
         assertEquals("\uD83D\uDE02" to "see you", Reactions.read("\u200A\u200B\uD83D\uDE02\u200B to \u201C\u200Asee you\u200A\u201D\u200A"))
         assertEquals("\uD83D\uDC4D" to null, Reactions.read("Liked an image"))
+        assertEquals("\u2764\uFE0F" to null, Reactions.read("\u753B\u50CF\u306B\u300C\u30CF\u30FC\u30C8\u300D\u3068\u5FDC\u7B54"))
         for (ordinary in listOf("Loved it", "I went to \u201CLantern\u201D", "5 to \"six\"", ":) to \"you\"", "\uD83D\uDE02")) assertNull(ordinary, Reactions.read(ordinary))
     }
 

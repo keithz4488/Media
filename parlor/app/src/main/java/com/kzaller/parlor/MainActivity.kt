@@ -1,5 +1,6 @@
 package com.kzaller.parlor
 
+import com.kzaller.parlor.data.Route
 import android.content.ClipData
 import androidx.lifecycle.lifecycleScope
 import com.kzaller.parlor.data.Message
@@ -220,7 +221,7 @@ class MainActivity : ComponentActivity() {
                 state,
                 ChatActions(
                     back = if (sideBySide) null else ({ vm.open(null) }),
-                    send = { vm.send(id, it) }, react = { m, emoji -> vm.react(id, m, emoji) }, attach = vm::attach,
+                    send = { if (state.route == Route.HAND_OVER) launch { startActivity(vm.handOver(state.conversation, it)) } else vm.send(id, it) }, react = { m, emoji -> vm.react(id, m, emoji) }, attach = vm::attach,
                     sendFile = { text, file -> vm.sendFile(state.conversation, text, file)?.let { launch { startActivity(it) } } }, retry = { vm.retry(it) },
                     openOriginal = { openOriginal(state.conversation) },
                     seen = { vm.markRead(id) }, favorite = { vm.setPinned(id, it) }, loadOlder = vm::loadOlder,

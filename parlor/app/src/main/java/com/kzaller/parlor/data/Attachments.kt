@@ -74,6 +74,10 @@ class Attachments(private val context: Context) {
         }
     }
 
+    /** A packed message, for Android to pick up and send. */
+    fun parcel(bytes: ByteArray): Uri =
+        share(File(File(outbox, UUID.randomUUID().toString()).apply { mkdirs() }, "message.pdu").apply { writeBytes(bytes) }.path)
+
     fun share(path: String): Uri = FileProvider.getUriForFile(context, context.packageName + ".files", File(path))
 
     /** A sent picture stays with its message; everything else is only passing through. */
@@ -87,18 +91,20 @@ class Attachments(private val context: Context) {
 
     fun clear() { outbox.deleteRecursively() }
 
-    /** Opens the chat's own app with the file ready to send, as close to the right chat as that app allows. */
-    fun handOver(c: Conversation, handle: ReplyHandle?, a: Attached, text: String): Intent {
-        val uri = share(a.path)
+    /** Opens the chat's own app with the message ready to send, as close to the right chat as that app allows. */
+    fun handOver(c: Conversation, handle: ReplyHandle?, a: Attached?, text: String): Intent {
         val app = handle?.packageName
             ?: (if (c.source == Source.TEXTS) Telephony.Sms.getDefaultSmsPackage(context) else null)
             ?: c.source.packages.firstOrNull { context.packageManager.getLaunchIntentForPackage(it) != null }
             ?: c.source.packages.first()
         // Chats from notifications are filed under the other app's own id for them.
         val chat = handle?.chatId ?: c.id.takeIf { c.source != Source.TEXTS && it.startsWith("${c.source}:chat:") }?.removePrefix("${c.source}:chat:")
-        return Intent(Intent.ACTION_SEND).setPackage(app).setType(a.type).putExtra(Intent.EXTRA_STREAM, uri)
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION).apply {
-                clipData = ClipData(a.name, arrayOf(a.type), ClipData.Item(uri))
+        return Intent(Intent.ACTION_SEND).setPackage(app).setType(a?.type ?: "text/plain").apply {
+                if (a != null) {
+                    val uri = share(a.path)
+                    putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    clipData = ClipData(a.name, arrayOf(a.type), ClipData.Item(uri))
+                }
                 if (text.isNotBlank()) putExtra(Intent.EXTRA_TEXT, text.trim())
                 if (chat != null) putExtra(Intent.EXTRA_SHORTCUT_ID, chat)
                 if (c.source == Source.TEXTS && !c.isGroup && c.address != null && !isRcsGroup(c.address)) putExtra("address", c.address)

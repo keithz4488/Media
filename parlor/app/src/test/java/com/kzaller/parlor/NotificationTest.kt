@@ -76,8 +76,12 @@ class NotificationTest {
         assertEquals(Route.APP_REPLY, routeFor(text, handle, smsAllowed = true, newestIsRcs = true))
         assertEquals(Route.SMS, routeFor(text, null, smsAllowed = true, newestIsRcs = true))
         // A group text must never go out as an SMS to one person.
-        assertEquals(Route.NONE, routeFor(text.copy(isGroup = true, address = null), null, smsAllowed = true, newestIsRcs = false))
-        assertEquals(Route.NONE, routeFor(Conversation("b", Source.DISCORD, "Sam"), null, smsAllowed = true, newestIsRcs = false))
+        assertEquals(Route.HAND_OVER, routeFor(text.copy(isGroup = true, address = null), null, smsAllowed = true, newestIsRcs = false))
+        val group = text.copy(isGroup = true, address = null, smsThreadId = 7)
+        assertEquals(Route.MMS, routeFor(group, null, smsAllowed = true, newestIsRcs = false))
+        assertEquals(Route.APP_REPLY, routeFor(group, handle, smsAllowed = true, newestIsRcs = false))
+        assertEquals(Route.HAND_OVER, routeFor(group, null, smsAllowed = false, newestIsRcs = false))
+        assertEquals(Route.HAND_OVER, routeFor(Conversation("b", Source.DISCORD, "Sam"), null, smsAllowed = true, newestIsRcs = false))
     }
 
     @Test fun `knows which app belongs where`() {

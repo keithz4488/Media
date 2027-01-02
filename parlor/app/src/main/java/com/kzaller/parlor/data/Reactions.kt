@@ -19,6 +19,8 @@ object Reactions {
     private val photo = "(?:an?|the) (?:photo|image|picture)"
     private val byVerb = Regex("^(${verbs.keys.joinToString("|")}) (?:[\u201C\"](.+)[\u201D\"]|$photo)$", RegexOption.DOT_MATCHES_ALL)
     private val byEmoji = Regex("^(?:Reacted )?([^\\s\\p{L}\\p{N}\\p{Punct}]{1,16}) to (?:[\u201C\"](.+)[\u201D\"]|$photo)$", RegexOption.DOT_MATCHES_ALL)
+    // An iPhone set to Japanese. Only the one wording seen so far.
+    private val japanese = Regex("^(?:\u753B\u50CF|[\u300C\u201C\"](.+)[\u300D\u201D\"])\u306B\u300C(\u30CF\u30FC\u30C8|[^\\s\\p{L}\\p{N}\\p{Punct}]{1,16})\u300D\u3068\u5FDC\u7B54$", RegexOption.DOT_MATCHES_ALL)
     // Google Messages pads its version with these.
     private val padding = Regex("[\u200A\u200B\u2060\uFEFF]")
     private val space = Regex("\\s+")
@@ -30,6 +32,7 @@ object Reactions {
         val t = plain(text)
         byVerb.find(t)?.let { m -> return verbs.getValue(m.groupValues[1]) to m.groupValues[2].trim().ifEmpty { null } }
         byEmoji.find(t)?.let { m -> return m.groupValues[1] to m.groupValues[2].trim().ifEmpty { null } }
+        japanese.find(t)?.let { m -> return m.groupValues[2].replace("\u30CF\u30FC\u30C8", "\u2764\uFE0F") to m.groupValues[1].trim().ifEmpty { null } }
         return null
     }
 

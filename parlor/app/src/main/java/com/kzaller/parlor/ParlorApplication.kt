@@ -34,7 +34,7 @@ class ParlorApplication : Application(), ImageLoaderFactory {
     val notifications by lazy { NotificationInbox(this, store, sms, prefs, alerts) }
     val alerts by lazy { Alerts(this, store, prefs) }
     val history by lazy { HistoryImport(this, store, prefs) }
-    val sender by lazy { Sender(this, store, notifications, files) }
+    val sender by lazy { Sender(this, store, notifications, files, sms::recipients) }
     val files by lazy { Attachments(this) }
 
     /** So GIFs move. */

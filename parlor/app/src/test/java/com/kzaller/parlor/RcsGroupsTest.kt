@@ -130,7 +130,7 @@ class RcsGroupsTest {
 
     @Test fun `never texts a group code`() {
         val c = Conversation("a", Source.TEXTS, "x", isGroup = false, address = code)
-        assertEquals(Route.NONE, routeFor(c, null, smsAllowed = true, newestIsRcs = false))
+        assertEquals(Route.HAND_OVER, routeFor(c, null, smsAllowed = true, newestIsRcs = false))
         val pi = PendingIntent.getBroadcast(context, 0, Intent("r").setPackage(context.packageName), PendingIntent.FLAG_IMMUTABLE)
         assertEquals(Route.APP_REPLY, routeFor(c, ReplyHandle("k", pi, emptyArray(), null), smsAllowed = true, newestIsRcs = false))
     }

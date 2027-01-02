@@ -50,7 +50,7 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             if (signingConfigured) signingConfig = signingConfigs.getByName("release")
         }
     }
@@ -85,6 +85,8 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.coil.gif)
     implementation(libs.haze)
+    // Only its message packing is used, so its networking dependencies stay out.
+    implementation(libs.mms) { isTransitive = false }
     implementation(libs.swipe)
     implementation(libs.telephoto)
     implementation(libs.androidx.emoji2.emojipicker)
