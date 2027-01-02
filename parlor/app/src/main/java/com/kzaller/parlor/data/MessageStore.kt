@@ -73,6 +73,17 @@ class MessageStore(private val db: ParlorDatabase) {
         wipe()
     }
 
+    /** Android has filed its own copy of a message sent from here. It may have been imported already, if sending was slow. */
+    suspend fun filed(id: Long, providerKey: String) = db.withTransaction {
+        val mine = dao.message(id) ?: return@withTransaction
+        dao.byProviderKey(providerKey)?.takeIf { it.id != id }?.let { dao.deleteMessage(it.id) }
+        dao.update(mine.copy(providerKey = providerKey, delivery = Delivery.SENT))
+        refreshLast(mine.conversationId)
+    }
+
+    /** Past the half hour Android itself keeps trying for. */
+    suspend fun settle() = dao.settle(System.currentTimeMillis() - 35 * 60_000L)
+
     suspend fun wipe() = dao.wipeHidden(System.currentTimeMillis() - 2 * MATCH_WINDOW_MS)
 
     suspend fun <T> transaction(block: suspend () -> T): T = db.withTransaction { block() }
@@ -103,6 +114,7 @@ class MessageStore(private val db: ParlorDatabase) {
                     notifKey = twin.notifKey ?: m.notifKey,
                     attachment = twin.attachment ?: m.attachment,
                     sender = twin.sender ?: m.sender,
+                    delivery = if (twin.delivery == Delivery.SENDING && m.delivery == Delivery.SENT) Delivery.SENT else twin.delivery,
                 ),
             )
             return@withTransaction false

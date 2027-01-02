@@ -32,10 +32,10 @@ class RcsGroups(private val store: MessageStore) {
         }
     }
 
-    /** The RCS group that already holds this very message, if exactly one does. */
+    /** The group from the phone's store that already holds this very message, if exactly one does. */
     suspend fun holding(text: String, fromMe: Boolean, at: Long): Conversation? {
         if (text.isBlank()) return null
-        return groups().filter { dao.holds(it.id, text.trim(), fromMe, at - WINDOW_MS, at + WINDOW_MS) }.singleOrNull()
+        return dao.smsConversations().filter { it.isGroup || isRcsGroup(it.address) }.filter { dao.holds(it.id, text.trim(), fromMe, at - WINDOW_MS, at + WINDOW_MS) }.singleOrNull()
     }
 
     private suspend fun groups() = dao.smsConversations().filter { isRcsGroup(it.address) }

@@ -1,5 +1,6 @@
 package com.kzaller.parlor.data
 
+import kotlin.math.abs
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
@@ -66,7 +67,7 @@ class SmsSync(
     /** Everyone in a group text. Empty if any of them is unknown, rather than leave someone out. */
     suspend fun recipients(threadId: Long): List<String> = withContext(Dispatchers.IO) {
         if (!permitted()) return@withContext emptyList()
-        runCatching { loadRecipients(whole = true)[threadId].orEmpty() }.getOrDefault(emptyList()).takeIf { all -> all.none { it.isBlank() || isRcsGroup(it) } }.orEmpty()
+        runCatching { loadRecipients()[threadId].orEmpty() }.getOrDefault(emptyList()).takeIf { all -> all.none { it.isBlank() || isRcsGroup(it) } }.orEmpty()
     }
 
     /** Finds or starts the chat for a phone number. Returns its id. */
@@ -84,11 +85,17 @@ class SmsSync(
         val after = prefs.lastSmsId
         var highest = maxOf(after, 0)
         val columns = arrayOf("_id", "thread_id", "address", "body", "date", "type")
-        context.contentResolver.query(Telephony.Sms.CONTENT_URI, columns, "_id > ?", arrayOf("$after"), "_id DESC")?.use { c ->
+        context.contentResolver.query(Telephony.Sms.CONTENT_URI, columns, "_id > ?", arrayOf("${after - OVERLAP}"), "_id DESC")?.use { c ->
             var count = 0
             while (c.moveToNext() && count++ < IMPORT_LIMIT) {
                 val id = c.getLong(0)
                 highest = maxOf(highest, id)
+                val known = dao.byProviderKey("sms:$id")
+                if (known != null) {
+                    if (abs(known.at - c.getLong(4)) < REUSED_MS) continue
+                    // The phone gives a deleted text's number to the next one. Set the old key aside, still marked as from the store.
+                    dao.update(known.copy(providerKey = "gone:sms:$id:${known.id}"))
+                }
                 val type = c.getInt(5)
                 if (type == Telephony.Sms.MESSAGE_TYPE_DRAFT) continue
                 val address = c.getString(2)
@@ -121,11 +128,12 @@ class SmsSync(
         // 128 = sent, 132 = downloaded. Anything else is a "you have a picture" stub.
         val where = "_id > ? AND m_type IN (128, 132) AND msg_box != ${Telephony.Mms.MESSAGE_BOX_DRAFTS}"
         val columns = arrayOf("_id", "thread_id", "date", "msg_box")
-        context.contentResolver.query(Telephony.Mms.CONTENT_URI, columns, where, arrayOf("$after"), "_id DESC")?.use { c ->
+        context.contentResolver.query(Telephony.Mms.CONTENT_URI, columns, where, arrayOf("${after - OVERLAP}"), "_id DESC")?.use { c ->
             var count = 0
             while (c.moveToNext() && count++ < IMPORT_LIMIT / 4) {
                 val id = c.getLong(0)
                 highest = maxOf(highest, id)
+                if (dao.byProviderKey("mms:$id") != null) continue
                 val at = c.getLong(2) * 1000 // MMS dates are in seconds
                 val mine = c.getInt(3) != Telephony.Mms.MESSAGE_BOX_INBOX
                 val (text, image) = readParts(id)
@@ -181,7 +189,8 @@ class SmsSync(
 
     private suspend fun conversationFor(threadId: Long, recipients: Lazy<Map<Long, List<String>>>, fallback: String?): Conversation? {
         dao.byThread(threadId)?.let { return it }
-        val people = recipients.value[threadId]?.takeIf { it.isNotEmpty() } ?: listOfNotNull(fallback)
+        val all = recipients.value[threadId].orEmpty()
+        val people = all.filter { it.isNotBlank() }.ifEmpty { listOfNotNull(fallback) }
         if (people.isEmpty()) return null
         people.firstOrNull(::isRcsGroup)?.let { code ->
             return Conversation(
@@ -189,10 +198,10 @@ class SmsSync(
             ).also { dao.insert(it) }
         }
         val title = titleFor(people)
-        val single = people.singleOrNull()
+        val single = people.singleOrNull()?.takeIf { all.size <= 1 }
         val photo = single?.let { contacts.lookup(it).photo }
         // A notification may have opened this chat before the phone stored the message.
-        val waiting = dao.byTitle(Source.TEXTS, title).singleOrNull()?.takeIf { it.smsThreadId == null }
+        val waiting = dao.byTitle(Source.TEXTS, title).filter { it.isGroup == (single == null) }.singleOrNull()?.takeIf { it.smsThreadId == null }
         if (waiting != null) {
             val adopted = waiting.copy(smsThreadId = threadId, address = single, isGroup = single == null, avatar = photo ?: waiting.avatar)
             dao.update(adopted)
@@ -217,7 +226,8 @@ class SmsSync(
         }
     }
 
-    private fun loadRecipients(whole: Boolean = false): Map<Long, List<String>> {
+    /** A blank stands for someone the phone could not name, so that a group never passes for one person. */
+    private fun loadRecipients(): Map<Long, List<String>> {
         val resolver = context.contentResolver
         val addresses = HashMap<String, String>()
         resolver.query(Uri.parse("content://mms-sms/canonical-addresses"), arrayOf("_id", "address"), null, null, null)?.use { c ->
@@ -227,7 +237,7 @@ class SmsSync(
         resolver.query(Uri.parse("content://mms-sms/conversations?simple=true"), arrayOf("_id", "recipient_ids"), null, null, null)?.use { c ->
             while (c.moveToNext()) {
                 threads[c.getLong(0)] = c.getString(1).orEmpty().split(' ')
-                    .filter { it.isNotBlank() }.mapNotNull { id -> if (whole) addresses[id].orEmpty() else addresses[id]?.takeIf(String::isNotBlank) }
+                    .filter { it.isNotBlank() }.map { addresses[it].orEmpty() }
             }
         }
         return threads
@@ -235,5 +245,9 @@ class SmsSync(
 
     private companion object {
         const val IMPORT_LIMIT = 4000
+
+        /** A message still on its way out is hidden from us, and turns up later under its old number. */
+        const val OVERLAP = 200
+        const val REUSED_MS = 10 * 60_000L
     }
 }

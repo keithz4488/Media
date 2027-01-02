@@ -48,7 +48,12 @@ class NotificationInbox(
         if (source == Source.TEXTS) sms.sync()
 
         val conversation = store.transaction { conversationFor(source, parsed) }
-        _handles.update { it + (conversation.id to NotificationParser.replyHandle(key, n)) }
+        val handle = NotificationParser.replyHandle(key, n)
+        _handles.update { all ->
+            val old = all[conversation.id]
+            // Some updates come without a reply box. The last one for the same chat still works.
+            if (handle.action == null && old?.action != null && old.chatId == handle.chatId) all else all + (conversation.id to handle)
+        }
         saveAvatar(conversation, parsed.avatar)
 
         val fresh = mutableListOf<ParsedMessage>()
@@ -97,13 +102,16 @@ class NotificationInbox(
                 return if (group.title == p.title) group else group.copy(title = p.title).also { dao.update(it) }
             }
             // Two threads can share a name; pick the one that already holds this very message.
-            sameName.firstOrNull { c ->
+            sameName.sortedByDescending { it.isGroup == p.isGroup }.firstOrNull { c ->
                 val w = MessageStore.MATCH_WINDOW_MS
                 dao.claimForNotif(c.id, last.fromMe, last.text.trim(), last.at, last.at - w, last.at + w) != null
             }?.let { return it }
-            sameName.singleOrNull()?.let { return it }
+            // A person and a group can go by the same name too, and a reply must never reach the wrong one.
+            sameName.filter { it.isGroup == p.isGroup }.singleOrNull()?.let { return it }
         }
-        val id = "$source:chat:${p.chatKey}"
+        val named = "$source:chat:${p.chatKey}"
+        // Texts go by name here, so the other kind of chat with this name needs an id of its own.
+        val id = if (source == Source.TEXTS && dao.conversation(named)?.let { it.isGroup != p.isGroup } == true) "$named:${if (p.isGroup) "group" else "person"}" else named
         val existing = dao.conversation(id)
         if (existing != null) {
             if (existing.title == p.title) return existing

@@ -94,7 +94,9 @@ class Sender(private val context: Context, private val store: MessageStore, priv
                 val fitted = picture?.let { (file, type) -> mms.fit(file, type, sms) ?: error("Picture too big") }
                 val packed = files.parcel(mms.pack(to, text, fitted))
                 val sent = Intent(context, SmsSentReceiver::class.java).setData(Uri.parse("parlor://sent/$id/0")).putExtra("last", true)
-                mms.send(sms, packed, PendingIntent.getBroadcast(context, 0, sent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_ONE_SHOT))
+                // Android writes the carrier's answer and where it filed the message into this one.
+                val open = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
+                mms.send(sms, packed, PendingIntent.getBroadcast(context, 0, sent, open or PendingIntent.FLAG_ONE_SHOT))
             }
         } catch (e: Exception) {
             if (e is CancellationException) throw e
@@ -119,7 +121,9 @@ class Sender(private val context: Context, private val store: MessageStore, priv
     }
 
     suspend fun retry(messageId: Long) {
-        val m = dao.message(messageId)?.takeIf { it.delivery == Delivery.FAILED } ?: return
+        // Claims it, so that two quick taps cannot send it twice.
+        if (dao.moveDelivery(messageId, Delivery.FAILED, Delivery.SENDING) == 0) return
+        val m = dao.message(messageId) ?: return
         val kept = m.attachment?.let { Uri.parse(it).path }?.let(::File)?.takeIf { it.exists() }
         if (kept != null) {
             val type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(kept.extension.lowercase()) ?: "image/*"
@@ -153,7 +157,13 @@ class SmsSentReceiver : BroadcastReceiver() {
         val pending = goAsync()
         app.scope.launch {
             try {
-                if (!ok) app.store.dao.markFailed(id)
+                val filed = intent.getStringExtra("uri")?.let(Uri::parse)?.takeIf { it.authority == "mms" }?.lastPathSegment?.toLongOrNull()
+                if (!ok || Mms(app).refused(intent.getByteArrayExtra(SmsManager.EXTRA_MMS_DATA))) {
+                    app.store.dao.markFailed(id)
+                    val m = app.store.dao.message(id)
+                    val c = m?.let { app.store.dao.conversation(it.conversationId) }
+                    if (c != null && app.alerts.watching != c.id) app.alerts.notSent(c.id, c.source, Replies.body(m.text).ifEmpty { "Photo" })
+                } else if (filed != null) app.store.filed(id, "mms:$filed")
                 else if (last) app.store.dao.moveDelivery(id, Delivery.SENDING, Delivery.SENT)
             } finally {
                 pending.finish()

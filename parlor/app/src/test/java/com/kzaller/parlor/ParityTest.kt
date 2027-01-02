@@ -131,6 +131,26 @@ class ParityTest {
         db.close()
     }
 
+    @Test fun `a slow picture message is not shown twice, and a lost one can be retried`() = runBlocking {
+        val db = memory(); val store = MessageStore(db); val dao = store.dao
+        dao.insert(Conversation("a", Source.TEXTS, "Ana"))
+        val now = System.currentTimeMillis()
+        val id = store.addOutgoing("a", "look", now - 5 * 60_000)
+        // Filed by Android five minutes after the tap, and imported before we hear about it.
+        store.ingest(Message(conversationId = "a", text = "look", at = now, fromMe = true, providerKey = "mms:9"))
+        assertEquals(2, dao.watchMessages("a", 9).first().size)
+        store.filed(id, "mms:9")
+        val only = dao.watchMessages("a", 9).first().single()
+        assertEquals(id, only.id); assertEquals(com.kzaller.parlor.data.Delivery.SENT, only.delivery)
+        val lost = store.addOutgoing("a", "gone", now - 40 * 60_000); val fresh = store.addOutgoing("a", "going", now)
+        store.settle()
+        assertEquals(com.kzaller.parlor.data.Delivery.FAILED, dao.message(lost)!!.delivery)
+        assertEquals(com.kzaller.parlor.data.Delivery.SENDING, dao.message(fresh)!!.delivery)
+        assertEquals(1, dao.moveDelivery(lost, com.kzaller.parlor.data.Delivery.FAILED, com.kzaller.parlor.data.Delivery.SENDING))
+        assertEquals(0, dao.moveDelivery(lost, com.kzaller.parlor.data.Delivery.FAILED, com.kzaller.parlor.data.Delivery.SENDING))
+        db.close()
+    }
+
     @Test fun `discord words`() {
         var shown = false
         val t = discord("**hi** ||secret|| `a*b*c` <:pog:12345> 2*3*4 snake_case_name https://x.com/a_b_c", Color.White) { shown = true }

@@ -1,5 +1,9 @@
 package com.kzaller.parlor.data
 
+import android.telephony.PhoneNumberUtils
+import com.google.android.mms.pdu_alt.PduHeaders
+import com.google.android.mms.pdu_alt.PduParser
+import com.google.android.mms.pdu_alt.SendConf
 import android.app.PendingIntent
 import android.content.Context
 import android.graphics.Bitmap
@@ -79,7 +83,7 @@ class Mms(private val context: Context) {
             setContentId("smil".toByteArray()); setContentLocation("smil.xml".toByteArray()); setContentType("application/smil".toByteArray()); data = order.toByteArray()
         })
         val message = SendReq().apply {
-            setTo(EncodedStringValue.encodeStrings(to.toTypedArray()))
+            setTo(EncodedStringValue.encodeStrings(to.map { if ('@' in it) it else PhoneNumberUtils.stripSeparators(it) }.toTypedArray()))
             date = System.currentTimeMillis() / 1000
             setBody(body)
             messageClass = "personal".toByteArray()
@@ -89,6 +93,14 @@ class Mms(private val context: Context) {
             readReport = NO
         }
         return PduComposer(context, message).make() ?: error("Message could not be packed")
+    }
+
+    /** Whether the carrier's answer turns the message down. Without an answer that can be read, it is taken as sent. */
+    fun refused(answer: ByteArray?): Boolean = try {
+        answer != null && (PduParser(answer, true).parse() as? SendConf)?.let { it.responseStatus != PduHeaders.RESPONSE_STATUS_OK } == true
+    } catch (e: Throwable) {
+        // Also covers the library's logger, which is left out of this app.
+        false
     }
 
     fun send(sms: SmsManager, packed: Uri, sent: PendingIntent) = sms.sendMultimediaMessage(context, packed, null, null, sent)

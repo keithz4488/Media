@@ -32,12 +32,21 @@ class MmsTest {
         val read = PduParser(mms.pack(listOf("+15550100", "(555) 010-0142"), "Hi \uD83D\uDE02 \u65E5\u672C", picture), true).parse() as SendReq
         assertEquals(2, read.to.size)
         assertTrue(read.to[0].string.startsWith("+15550100"))
+        assertTrue(read.to[1].string.startsWith("5550100142"))
         val parts = (0 until read.body.partsNum).map { read.body.getPart(it) }
         assertEquals(listOf("application/smil", "image/jpeg", "text/plain"), parts.map { String(it.contentType) })
         assertArrayEquals(picture.bytes, parts[1].data)
         assertEquals("Hi \uD83D\uDE02 \u65E5\u672C", String(parts[2].data))
         val words = PduParser(mms.pack(listOf("+15550100"), "just words", null), true).parse() as SendReq
         assertEquals(2, words.body.partsNum)
+    }
+
+    @Test fun `tells a refusal from a yes`() {
+        // X-Mms-Message-Type: m-send-conf, a transaction id, version 1.0, then the response status.
+        fun answer(status: Int) = byteArrayOf(0x8C.toByte(), 0x81.toByte(), 0x98.toByte(), 'T'.code.toByte(), 0, 0x8D.toByte(), 0x90.toByte(), 0x92.toByte(), status.toByte())
+        assertEquals(false, mms.refused(answer(0x80)))
+        assertEquals(true, mms.refused(answer(0xE0)))
+        assertEquals(false, mms.refused(null)); assertEquals(false, mms.refused(byteArrayOf(1, 2, 3)))
     }
 
     @Test fun `a big photo is shrunk to what the carrier takes`() {

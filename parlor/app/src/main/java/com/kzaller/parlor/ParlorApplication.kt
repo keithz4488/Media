@@ -73,6 +73,7 @@ class ParlorApplication : Application(), ImageLoaderFactory {
         pendingSync = scope.launch {
             delay(wait)
             var tries = 0
+            store.settle()
             while (!sms.sync() && tries++ < 6) delay(5_000)
         }
     }

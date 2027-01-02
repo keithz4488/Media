@@ -144,7 +144,7 @@ interface ParlorDao {
     )
     suspend fun holds(id: String, text: String, fromMe: Boolean, from: Long, to: Long): Boolean
 
-    @Query("SELECT * FROM messages WHERE conversationId = :id AND notifKey IS NOT NULL AND providerKey IS NULL ORDER BY at")
+    @Query("SELECT * FROM messages WHERE conversationId = :id AND (notifKey IS NOT NULL OR fromMe = 1) AND providerKey IS NULL ORDER BY at")
     suspend fun onlyNotified(id: String): List<Message>
 
     @Query("SELECT * FROM messages WHERE conversationId = :id AND hidden = 0 ORDER BY at DESC, id DESC LIMIT 1")
@@ -211,7 +211,14 @@ interface ParlorDao {
     suspend fun setArchived(id: String, archived: Boolean)
 
     @Query("UPDATE messages SET delivery = :to WHERE id = :id AND delivery = :from")
-    suspend fun moveDelivery(id: Long, from: Delivery, to: Delivery)
+    suspend fun moveDelivery(id: Long, from: Delivery, to: Delivery): Int
+
+    /** Sends whose outcome never came back: the phone's own copy proves it went, and silence this long means it did not. */
+    @Query(
+        """UPDATE messages SET delivery = CASE WHEN providerKey IS NOT NULL THEN 'SENT' ELSE 'FAILED' END
+        WHERE delivery = 'SENDING' AND (providerKey IS NOT NULL OR at < :before)""",
+    )
+    suspend fun settle(before: Long)
 
     @Query("UPDATE messages SET delivery = 'FAILED' WHERE id = :id")
     suspend fun markFailed(id: Long)
