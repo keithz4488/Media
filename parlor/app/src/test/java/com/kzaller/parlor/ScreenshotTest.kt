@@ -358,7 +358,7 @@ class ScreenshotTest {
     @Test fun handheldChat() = shoot("theme-handheld-chat", dark = false, theme = GameTheme.HANDHELD) { ChatScreen(chat(Source.DISCORD, Route.APP_REPLY), ChatActions(back = {})) }
     @Test fun questInbox() = shoot("theme-quest", dark = true, theme = GameTheme.QUEST) { Inbox() }
     @Test fun questChat() = shoot("theme-quest-chat", dark = true, theme = GameTheme.QUEST) { ChatScreen(chat(Source.DISCORD, Route.APP_REPLY), ChatActions(back = {})) }
-    @Config(qualifiers = "w400dp-h2300dp-xhdpi")
+    @Config(qualifiers = "w400dp-h3400dp-xhdpi")
     @Test fun settings() = shoot("settings", dark = false) {
         SetupScreen(SetupState(false, true, true, enabled, false, alertsAllowed = true, history = ImportState.Done(38, 21406, 0, true, false)), SetupActions())
     }

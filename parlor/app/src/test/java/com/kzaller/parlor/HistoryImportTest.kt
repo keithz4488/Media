@@ -153,6 +153,40 @@ class HistoryImportTest {
         assertEquals(1, r.skipped)
     }
 
+    /** As https://developer.android.com/training/cars/communication/notification-messaging lists it. */
+    @Test @Config(sdk = [34]) fun `alerts are what Android Auto asks for`() = runBlocking {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        shadowOf(context as Application).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        val now = System.currentTimeMillis()
+        fun post(text: String, at: Long) = NotificationCompat.Builder(context, "c").setSmallIcon(android.R.drawable.ic_dialog_email).setContentTitle("Sam").setContentText(text).setWhen(at).build()
+        inbox.receive("k", Source.MESSENGER, post("read already", now - 60_000), now)
+        store.dao.markRead("MESSENGER:chat:Sam", now - 50_000)
+        inbox.receive("k", Source.MESSENGER, post("on my way", now), now)
+        fun check(n: android.app.Notification) {
+            val compat = (0 until NotificationCompat.getActionCount(n)).map { NotificationCompat.getAction(n, it)!! } + NotificationCompat.getInvisibleActions(n)
+            val reply = compat.single { it.semanticAction == NotificationCompat.Action.SEMANTIC_ACTION_REPLY }
+            val read = compat.single { it.semanticAction == NotificationCompat.Action.SEMANTIC_ACTION_MARK_AS_READ }
+            assertEquals(1, reply.remoteInputs!!.size)
+            assertEquals(null, read.remoteInputs)
+            for (a in listOf(reply, read)) {
+                assertEquals(false, a.showsUserInterface)
+                assertEquals(true, a.actionIntent!!.isService)
+            }
+            assertEquals(false, reply.actionIntent!!.isImmutable)
+        }
+        val n = manager.activeNotifications.single().notification
+        check(n)
+        // Only what is new is read out.
+        val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(n)!!
+        assertEquals(listOf("on my way"), style.messages.map { it.text.toString() })
+        assertEquals("Sam", style.messages.single().person!!.name)
+        manager.cancelAll()
+        assertEquals(true, alerts.test())
+        check(manager.activeNotifications.single().notification)
+        val info = context.packageManager.getApplicationInfo(context.packageName, android.content.pm.PackageManager.GET_META_DATA)
+        assertEquals(R.xml.automotive_app_desc, info.metaData.getInt("com.google.android.gms.car.application"))
+    }
+
     @Test @Config(sdk = [34]) fun `announces a new message once, and never the chat you are looking at`() = runBlocking {
         val manager = context.getSystemService(NotificationManager::class.java)
         shadowOf(context as Application).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)

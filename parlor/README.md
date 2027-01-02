@@ -112,6 +112,12 @@ Also here: double-tap for a heart, forward, delete (from Textris only), search i
 mark as unread, drafts, and Discord's formatting. Not possible from outside the other apps: typing and read status,
 editing or unsending, calls, who is online, and Discord channels that do not notify you.
 
+## In the car
+
+Textris's own alerts follow [Android Auto's rules for messages](https://developer.android.com/training/cars/communication/notification-messaging):
+shown, read aloud, and answered or marked as read by voice. Android Auto ignores apps from outside the Play Store until **Unknown sources** is switched on in its
+developer settings; Settings > In the car has the steps and a test alert.
+
 ## Names and fun
 
 Tap a group's name at the top of its chat, or hold the chat in the inbox, to rename it. Only you see the name.

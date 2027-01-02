@@ -14,6 +14,7 @@ import android.util.Log
 import androidx.core.graphics.drawable.toBitmap
 import com.kzaller.parlor.data.Conversation
 import com.kzaller.parlor.data.Delivery
+import com.kzaller.parlor.data.canMms
 import com.kzaller.parlor.data.DiscordServer
 import com.kzaller.parlor.data.Message
 import com.kzaller.parlor.data.MessageStore
@@ -36,6 +37,7 @@ class NotificationInbox(
     private val prefs: Prefs,
     private val alerts: Alerts,
     private val discord: DiscordServer? = null,
+    private val canText: () -> Boolean = { false },
 ) {
     private val dao = store.dao
     private val groups = RcsGroups(store)
@@ -92,7 +94,7 @@ class NotificationInbox(
         }
         // Counted by what this notification added, since a text is often already here by the other route.
         if (fresh.any { !it.fromMe && System.currentTimeMillis() - it.at < FRESH_MS }) {
-            val shown = alerts.show(conversation.id, handles.value[conversation.id]?.action != null)
+            val shown = alerts.show(conversation.id, handles.value[conversation.id]?.action != null || canMms(conversation, canText()))
             if (shown && prefs.hideOriginals.value) ParlorListenerService.dismiss(key)
         }
     }

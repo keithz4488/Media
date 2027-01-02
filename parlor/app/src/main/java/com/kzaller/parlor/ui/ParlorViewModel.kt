@@ -248,6 +248,12 @@ class ParlorViewModel(application: Application) : AndroidViewModel(application) 
         if (!on) ParlorListenerService.rescan()
     }
 
+    /** In a few seconds, which leaves time to put the phone down. */
+    fun testAlert() = app.scope.launch {
+        kotlinx.coroutines.delay(5_000)
+        app.alerts.test()
+    }
+
     fun permissionsChanged() {
         app.sms.recheckNames()
         app.startTexts()

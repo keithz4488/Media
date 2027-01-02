@@ -96,6 +96,9 @@ class SetupActions(
     val setAlerts: (Boolean) -> Unit = {},
     val setHideOriginals: (Boolean) -> Unit = {},
     val setExtras: (Boolean) -> Unit = {},
+    val testAlert: () -> Unit = {},
+    /** Android's page about the Android Auto app. */
+    val autoInfo: () -> Unit = {},
     val pickHistory: () -> Unit = {},
     val discord: DiscordActions = DiscordActions(),
     val dismissHistory: () -> Unit = {},
@@ -172,6 +175,18 @@ fun SetupScreen(state: SetupState, actions: SetupActions) {
                         "Hide the original alert", "So each message shows once. To stop double sounds, set the other app's alerts to Silent. Do not turn them off, or $name stops getting its messages.",
                         state.hideOriginals, null, actions.setHideOriginals,
                     )
+                    Section("In the car")
+                    Text(
+                        "Android Auto can show $name's alerts, read them out and take your answer by voice. " + (if (state.alerts && state.alertsAllowed) "" else "Switch on \"Alert me from $name\" above first. ") +
+                            "It ignores apps from outside the Play Store until you tell it not to, once:\n" +
+                            "1. Open Android Auto's settings: on a Samsung, in Settings > Connected devices.\n" +
+                            "2. At the bottom, tap Version, then tap Version and permission info 10 times. Say OK to developer settings.\n" +
+                            "3. Tap the three dots at the top, then Developer settings, and switch on Unknown sources.\n" +
+                            "4. Unplug and reconnect the car, and send a test while parked.",
+                        style = MaterialTheme.typography.bodyMedium, color = room.quiet,
+                    )
+                    TextButton(actions.autoInfo, contentPadding = PaddingValues(vertical = 12.dp)) { Text("Open Android Auto's app info") }
+                    Pill("Send a test alert", onClick = if (state.alerts && state.alertsAllowed) actions.testAlert else actions.allowAlerts)
                     Section("Reading")
                     Toggle(
                         "Clear the original notification", "When you read a chat here. Replying may stop working sooner for cleared chats.",

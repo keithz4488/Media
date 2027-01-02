@@ -191,6 +191,8 @@ class MainActivity : ComponentActivity() {
                     allowAlerts = { if (Build.VERSION.SDK_INT >= 33) askAlerts.launch(Manifest.permission.POST_NOTIFICATIONS) else openAlertSettings() },
                     setAlerts = vm.prefs::setAlerts,
                     setHideOriginals = vm.prefs::setHideOriginals, setExtras = vm.prefs::setExtras,
+                    testAlert = { vm.testAlert(); Toast.makeText(this, "Coming in 5 seconds", Toast.LENGTH_SHORT).show() },
+                    autoInfo = { launch { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", "com.google.android.projection.gearhead", null))) } },
                     pickHistory = { launch { pickHistory.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/json", "application/octet-stream")) } },
                     discord = DiscordActions(
                         connect = { vm.discord.connect(it) }, disconnect = { vm.discord.disconnect() }, check = { vm.discord.check() },
