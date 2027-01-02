@@ -54,11 +54,18 @@ class Sender(private val context: Context, private val store: MessageStore, priv
 
     fun smsAllowed() = context.checkSelfPermission(Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED
 
+    suspend fun route(c: Conversation): Route {
+        val newest = dao.latestInbound(c.id)
+        return routeFor(c, inbox.handles.value[c.id], smsAllowed(), newest != null && newest.providerKey == null)
+    }
+
+    /** How large a recording for [c] may get, or null if only the other app sets a limit. */
+    fun voiceRoom(c: Conversation): Long? = if (c.source != Source.TEXTS) null else runCatching { mms.room(smsManager()) }.getOrDefault(280 * 1024).toLong()
+
     /** False when it is already known not to have gone out. */
     suspend fun send(conversationId: String, text: String, reactsTo: Long? = null): Boolean {
         val c = dao.conversation(conversationId) ?: return false
-        val newest = dao.latestInbound(c.id)
-        val route = routeFor(c, inbox.handles.value[c.id], smsAllowed(), newest != null && newest.providerKey == null)
+        val route = route(c)
         val id = store.addOutgoing(c.id, text, System.currentTimeMillis(), reactsTo = reactsTo)
         when (route) {
             Route.SMS -> try {
@@ -82,8 +89,10 @@ class Sender(private val context: Context, private val store: MessageStore, priv
     else @Suppress("DEPRECATION") SmsManager.getDefault()
 
     /** Whether [a] can go out to [c] without the other app being opened. */
-    fun takes(c: Conversation, a: Attached) = inbox.handles.value[c.id]?.takes(a) == true || (a.isImage && canMms(c, smsAllowed()) &&
-        (a.type != "image/gif" || runCatching { mms.fit(File(a.path), a.type, smsManager()) }.getOrNull() != null))
+    fun takes(c: Conversation, a: Attached) = inbox.handles.value[c.id]?.takes(a) == true || (canMms(c, smsAllowed()) && runCatching {
+        if (a.type == "image/gif") mms.fit(File(a.path), a.type, smsManager()) != null
+        else a.isImage || mms.carries(File(a.path), a.type, mms.room(smsManager()))
+    }.getOrDefault(false))
 
     private suspend fun sendMms(id: Long, c: Conversation, text: String, picture: Pair<File, String>?) {
         try {
@@ -91,7 +100,7 @@ class Sender(private val context: Context, private val store: MessageStore, priv
             check(to.isNotEmpty()) { "Nobody to send to" }
             val sms = smsManager()
             withContext(Dispatchers.IO) {
-                val fitted = picture?.let { (file, type) -> mms.fit(file, type, sms) ?: error("Picture too big") }
+                val fitted = picture?.let { (file, type) -> mms.fit(file, type, sms) ?: error("Too big") }
                 val packed = files.parcel(mms.pack(to, text, fitted))
                 val sent = Intent(context, SmsSentReceiver::class.java).setData(Uri.parse("parlor://sent/$id/0")).putExtra("last", true)
                 // Android writes the carrier's answer and where it filed the message into this one.
@@ -105,10 +114,13 @@ class Sender(private val context: Context, private val store: MessageStore, priv
         }
     }
 
-    /** A picture, for a chat that [takes] it. */
+    /** A picture or recording, for a chat that [takes] it. */
     suspend fun sendFile(conversationId: String, text: String, a: Attached) {
         val kept = files.keep(a)
-        val id = store.addOutgoing(conversationId, text, System.currentTimeMillis(), Uri.fromFile(kept).toString())
+        val address = Uri.fromFile(kept).toString()
+        val id = store.addOutgoing(
+            conversationId, text, System.currentTimeMillis(), address.takeIf { a.isImage }, media = if (a.isImage) null else listOf(Part(a.type, address)).packed(),
+        )
         deliver(id, conversationId, text, kept, a.type)
     }
 
@@ -124,9 +136,10 @@ class Sender(private val context: Context, private val store: MessageStore, priv
         // Claims it, so that two quick taps cannot send it twice.
         if (dao.moveDelivery(messageId, Delivery.FAILED, Delivery.SENDING) == 0) return
         val m = dao.message(messageId) ?: return
-        val kept = m.attachment?.let { Uri.parse(it).path }?.let(::File)?.takeIf { it.exists() }
+        val part = m.parts.firstOrNull()
+        val kept = part?.uri?.let { Uri.parse(it).path }?.let(::File)?.takeIf { it.exists() }
         if (kept != null) {
-            val type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(kept.extension.lowercase()) ?: "image/*"
+            val type = part.type.takeIf { it != "image/*" } ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(kept.extension.lowercase()) ?: "image/*"
             dao.update(m.copy(delivery = Delivery.SENDING, at = System.currentTimeMillis()))
             deliver(m.id, m.conversationId, m.text, kept, type)
             return
@@ -159,10 +172,12 @@ class SmsSentReceiver : BroadcastReceiver() {
             try {
                 val filed = intent.getStringExtra("uri")?.let(Uri::parse)?.takeIf { it.authority == "mms" }?.lastPathSegment?.toLongOrNull()
                 if (!ok || Mms(app).refused(intent.getByteArrayExtra(SmsManager.EXTRA_MMS_DATA))) {
-                    app.store.dao.markFailed(id)
                     val m = app.store.dao.message(id)
-                    val c = m?.let { app.store.dao.conversation(it.conversationId) }
-                    if (c != null && app.alerts.watching != c.id) app.alerts.notSent(c.id, c.source, Replies.body(m.text).ifEmpty { "Photo" })
+                    app.store.dao.markFailed(id)
+                    // Said once, though every piece of a long text reports back.
+                    if (m != null && m.delivery != Delivery.FAILED && app.alerts.watching != m.conversationId) app.store.dao.conversation(m.conversationId)?.let {
+                        app.alerts.notSent(it.id, it.source, m.text.ifEmpty { m.label })
+                    }
                 } else if (filed != null) app.store.filed(id, "mms:$filed")
                 else if (last) app.store.dao.moveDelivery(id, Delivery.SENDING, Delivery.SENT)
             } finally {

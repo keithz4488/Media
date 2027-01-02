@@ -14,6 +14,7 @@ class MessageStore(private val db: ParlorDatabase) {
     suspend fun adopt(c: Conversation, id: String): Conversation {
         dao.renameConversation(c.id, id)
         dao.moveMessages(c.id, id)
+        dao.moveScheduled(c.id, id)
         moved.tryEmit(c.id to id)
         return c.copy(id = id)
     }
@@ -25,6 +26,7 @@ class MessageStore(private val db: ParlorDatabase) {
     suspend fun merge(group: Conversation, seen: Conversation): Conversation {
         moveTwins(from = seen, to = group, keepKeys = true)
         dao.moveMessages(group.id, seen.id)
+        dao.moveScheduled(group.id, seen.id)
         val now = dao.conversation(group.id) ?: group
         val joined = (if (now.lastAt > seen.lastAt) now else seen).copy(
             id = seen.id, title = seen.title, isGroup = true, address = group.address, smsThreadId = group.smsThreadId,
@@ -44,17 +46,17 @@ class MessageStore(private val db: ParlorDatabase) {
             val twin = dao.claimForNotif(to.id, m.fromMe, m.text, m.at, m.at - MATCH_WINDOW_MS, m.at + MATCH_WINDOW_MS) ?: continue
             if (twin.providerKey == null) continue
             dao.deleteMessage(m.id)
-            dao.update(twin.copy(sender = twin.sender ?: m.sender, attachment = twin.attachment ?: m.attachment, reactsTo = twin.reactsTo ?: m.reactsTo, notifKey = if (keepKeys) m.notifKey else null))
+            dao.update(twin.copy(sender = twin.sender ?: m.sender, attachment = twin.attachment ?: m.attachment, media = twin.media ?: m.media, reactsTo = twin.reactsTo ?: m.reactsTo, notifKey = if (keepKeys) m.notifKey else null))
         }
         for (c in listOf(from, to)) refreshLast(c.id)
     }
 
-    private suspend fun refreshLast(id: String) {
+    suspend fun refreshLast(id: String) {
         val c = dao.conversation(id) ?: return
         val m = dao.latest(id)
         dao.update(
             if (m == null) c.copy(lastText = "", lastSender = null, lastFromMe = false, lastAt = 0)
-            else c.copy(lastText = m.text.ifEmpty { "Photo" }, lastSender = m.sender, lastFromMe = m.fromMe, lastAt = m.at),
+            else c.copy(lastText = m.text.ifEmpty { m.label }, lastSender = m.sender, lastFromMe = m.fromMe, lastAt = m.at),
         )
     }
 
@@ -69,6 +71,7 @@ class MessageStore(private val db: ParlorDatabase) {
     suspend fun deleteChat(id: String) = db.withTransaction {
         dao.hideAll(id)
         dao.setDraft(id, "")
+        dao.unscheduleAll(id)
         refreshLast(id)
         wipe()
     }
@@ -96,7 +99,7 @@ class MessageStore(private val db: ParlorDatabase) {
      */
     suspend fun ingest(message: Message): Boolean = db.withTransaction {
         val m = message.copy(text = message.text.trim())
-        if (m.text.isEmpty() && m.attachment == null) return@withTransaction false
+        if (m.text.isEmpty() && m.attachment == null && m.media == null) return@withTransaction false
         if (m.providerKey?.let { dao.byProviderKey(it) } != null) return@withTransaction false
         if (m.notifKey?.let { dao.byNotifKey(it) } != null) return@withTransaction false
 
@@ -113,6 +116,7 @@ class MessageStore(private val db: ParlorDatabase) {
                     providerKey = twin.providerKey ?: m.providerKey,
                     notifKey = twin.notifKey ?: m.notifKey,
                     attachment = twin.attachment ?: m.attachment,
+                    media = twin.media ?: m.media,
                     sender = twin.sender ?: m.sender,
                     delivery = if (twin.delivery == Delivery.SENDING && m.delivery == Delivery.SENT) Delivery.SENT else twin.delivery,
                 ),
@@ -125,8 +129,8 @@ class MessageStore(private val db: ParlorDatabase) {
     }
 
     /** Adds a message typed here, before we know whether it went out. */
-    suspend fun addOutgoing(conversationId: String, text: String, now: Long, attachment: String? = null, reactsTo: Long? = null): Long = db.withTransaction {
-        val m = Message(conversationId = conversationId, text = text.trim(), at = now, fromMe = true, delivery = Delivery.SENDING, attachment = attachment, reactsTo = reactsTo)
+    suspend fun addOutgoing(conversationId: String, text: String, now: Long, attachment: String? = null, reactsTo: Long? = null, media: String? = null): Long = db.withTransaction {
+        val m = Message(conversationId = conversationId, text = text.trim(), at = now, fromMe = true, delivery = Delivery.SENDING, attachment = attachment, reactsTo = reactsTo, media = media)
         val id = dao.insert(m)
         touch(m)
         dao.markRead(conversationId, now)
@@ -138,7 +142,7 @@ class MessageStore(private val db: ParlorDatabase) {
         if (m.at < c.lastAt) return
         dao.update(
             c.copy(
-                lastText = m.text.ifEmpty { "Photo" },
+                lastText = m.text.ifEmpty { m.label },
                 lastSender = m.sender,
                 lastFromMe = m.fromMe,
                 lastAt = m.at,
@@ -150,6 +154,7 @@ class MessageStore(private val db: ParlorDatabase) {
 
     suspend fun clear() = db.withTransaction {
         dao.deleteMessages()
+        dao.deleteScheduled()
         dao.deleteConversations()
     }
 

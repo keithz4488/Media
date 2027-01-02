@@ -12,6 +12,12 @@ import com.kzaller.parlor.data.Conversation
 import com.kzaller.parlor.data.InboxRow
 import com.kzaller.parlor.data.Message
 import com.kzaller.parlor.data.MessageStore
+import com.kzaller.parlor.data.Mic
+import com.kzaller.parlor.data.Recorder
+import com.kzaller.parlor.data.Scheduled
+import com.kzaller.parlor.data.only
+import com.kzaller.parlor.data.parts
+import com.kzaller.parlor.data.views
 import com.kzaller.parlor.data.Route
 import com.kzaller.parlor.data.Source
 import com.kzaller.parlor.data.everyone
@@ -56,6 +62,7 @@ data class ChatState(
     val route: Route,
     /** Whether this can go out without leaving for the other app. */
     val takes: (Attached) -> Boolean = { false },
+    val scheduled: List<Scheduled> = emptyList(),
 )
 
 /** Something another app handed us to send. */
@@ -94,10 +101,11 @@ class ParlorViewModel(application: Application) : AndroidViewModel(application) 
             dao.watchConversation(id),
             depth.flatMapLatest { dao.watchMessages(id, it) },
             app.notifications.handles,
-        ) { c, messages, handles ->
+            dao.watchScheduled(id),
+        ) { c, messages, handles, scheduled ->
             c?.let {
                 val newest = messages.firstOrNull { m -> !m.fromMe }
-                ChatState(it, messages, routeFor(it, handles[id], app.sender.smsAllowed(), newest != null && newest.providerKey == null)) { a -> app.sender.takes(it, a) }
+                ChatState(it, messages, routeFor(it, handles[id], app.sender.smsAllowed(), newest != null && newest.providerKey == null), { a -> app.sender.takes(it, a) }, scheduled)
             }
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
@@ -139,7 +147,8 @@ class ParlorViewModel(application: Application) : AndroidViewModel(application) 
 
     suspend fun find(id: String, words: String): List<Message> =
         if (words.isBlank()) emptyList() else dao.find(id, MessageStore.likePattern(words)).filter { it.reactsTo == null && Reactions.read(it.text) == null }
-    suspend fun pictures(id: String) = dao.pictures(id)
+    /** One for each picture and video, though several may have come together. */
+    suspend fun pictures(id: String) = dao.pictures(id).flatMap { m -> m.views.map(m::only) }
     suspend fun picture(address: String) = app.files.picture(address)
     suspend fun saveToGallery(address: String) = app.files.saveToGallery(address)
     fun lend(a: Attached) = app.files.share(a.path)
@@ -157,7 +166,7 @@ class ParlorViewModel(application: Application) : AndroidViewModel(application) 
 
     /** Opens [to] with [m] waiting in its message box, to be looked over and sent. */
     fun forward(to: Conversation, m: Message) = viewModelScope.launch {
-        m.attachment?.let { address -> app.files.picture(address) }?.let { carried = to.id to it }
+        m.parts.firstOrNull()?.let { app.files.picture(it.uri) }?.let { carried = to.id to it }
         if (m.text.isNotEmpty()) dao.setDraft(to.id, Replies.body(m.text))
         open(to.id)
     }
@@ -237,6 +246,14 @@ class ParlorViewModel(application: Application) : AndroidViewModel(application) 
         app.forgetEverything()
         ParlorListenerService.rescan()
     }
+
+    fun mic(c: Conversation): Mic = Recorder(app, app.files, c.source == Source.TEXTS, app.sender.voiceRoom(c))
+
+    // On the app's scope, like any other send.
+    fun schedule(id: String, text: String, at: Long) = app.scope.launch { app.scheduler.add(id, text, at) }
+    fun reschedule(id: Long, text: String, at: Long) = app.scope.launch { app.scheduler.change(id, text, at) }
+    fun unschedule(id: Long) = app.scope.launch { app.scheduler.cancel(id) }
+    fun sendNow(id: Long) = app.scope.launch { app.scheduler.sendNow(id) }
 
     suspend fun attach(uri: android.net.Uri) = app.files.take(uri)
 

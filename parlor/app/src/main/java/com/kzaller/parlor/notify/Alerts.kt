@@ -3,6 +3,7 @@ package com.kzaller.parlor.notify
 import com.kzaller.parlor.data.Replies
 import com.kzaller.parlor.data.muted
 import com.kzaller.parlor.data.name
+import com.kzaller.parlor.data.label
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -52,7 +53,7 @@ class Alerts(private val context: Context, private val store: MessageStore, priv
         val style = NotificationCompat.MessagingStyle(me).setGroupConversation(c.isGroup)
         if (c.isGroup) style.conversationTitle = c.name
         for (m in recent) style.addMessage(
-            Replies.body(m.text).ifEmpty { "Photo" }, m.at, if (m.fromMe) null else Person.Builder().setName(m.sender ?: c.name).build(),
+            Replies.body(m.text).ifEmpty { m.label }, m.at, if (m.fromMe) null else Person.Builder().setName(m.sender ?: c.name).build(),
         )
         val n = NotificationCompat.Builder(context, c.source.name)
             .setSmallIcon(R.drawable.ic_alert).setStyle(style).setSubText(c.source.label)
@@ -74,14 +75,27 @@ class Alerts(private val context: Context, private val store: MessageStore, priv
             .setContentTitle("Your reply was not sent").setContentText(text).setContentIntent(open(chatId)).setAutoCancel(true))
     }
 
-    private fun post(chatId: String, n: NotificationCompat.Builder): Boolean = try {
-        manager.notify(chatId, ID, n.build())
+    /** Said even when alerts for new messages are off: you are not looking, and believe it went. */
+    suspend fun scheduledNotSent(chatId: String, text: String, why: String) {
+        val c = store.dao.conversation(chatId) ?: return
+        if (watching == chatId) return
+        post(chatId, NotificationCompat.Builder(context, c.source.name).setSmallIcon(R.drawable.ic_alert)
+            .setContentTitle("Scheduled message to ${c.name} was not sent").setContentText(why)
+            .setStyle(NotificationCompat.BigTextStyle().bigText("$why\n\u201C$text\u201D")).setSubText(c.source.label)
+            .setContentIntent(open(chatId)).setAutoCancel(true), UNSENT)
+    }
+
+    private fun post(chatId: String, n: NotificationCompat.Builder, id: Int = ID): Boolean = try {
+        manager.notify(chatId, id, n.build())
         true
     } catch (e: SecurityException) {
         false
     }
 
-    fun cancel(chatId: String) = manager.cancel(chatId, ID)
+    fun cancel(chatId: String) {
+        manager.cancel(chatId, ID)
+        manager.cancel(chatId, UNSENT)
+    }
     fun cancelAll() = manager.cancelAll()
 
     // The address in each intent keeps one chat's button from being reused for another.
@@ -108,6 +122,7 @@ class Alerts(private val context: Context, private val store: MessageStore, priv
         const val REPLY = "reply"
         const val READ = "read"
         private const val ID = 1
+        private const val UNSENT = 2
     }
 }
 

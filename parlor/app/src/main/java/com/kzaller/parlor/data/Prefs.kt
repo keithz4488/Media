@@ -65,6 +65,11 @@ class Prefs(context: Context) {
     fun setStartedWith(threadId: Long, people: List<String>) = store.edit { putString("started.$threadId", people.joinToString(" ")) }
     fun forgetStarted() = store.edit { store.all.keys.filter { it.startsWith("started.") }.forEach { remove(it) } }
 
+    /** Whether texts copied before Textris could show videos and the like have been looked through for them. */
+    var mediaFilledIn: Boolean
+        get() = store.getBoolean("mediaFilledIn", false)
+        set(v) = store.edit { putBoolean("mediaFilledIn", v) }
+
     /** Highest rows already copied from the phone's SMS and MMS stores; -1 before the first import. */
     var lastSmsId: Long
         get() = store.getLong("lastSmsId", -1)

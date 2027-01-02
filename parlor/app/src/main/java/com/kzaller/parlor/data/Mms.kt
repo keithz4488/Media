@@ -8,8 +8,10 @@ import android.app.PendingIntent
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.telephony.SmsManager
+import com.google.android.mms.ContentType
 import com.google.android.mms.pdu_alt.CharacterSets
 import com.google.android.mms.pdu_alt.EncodedStringValue
 import com.google.android.mms.pdu_alt.PduBody
@@ -26,20 +28,25 @@ import kotlin.math.sqrt
  * normal texting app shows it too. All that is left to do here is pack the message up.
  */
 class Mms(private val context: Context) {
-    class Picture(val bytes: ByteArray, val type: String)
+    /** A picture, recording or clip. [millis] is how long to show or play it. */
+    class Picture(val bytes: ByteArray, val type: String, val millis: Long = 5_000)
 
     /** Carriers cap the whole message; the margin is for everything around the picture. */
-    private fun room(sms: SmsManager): Int {
+    fun room(sms: SmsManager): Int {
         val limit = runCatching { sms.carrierConfigValues?.getInt(SmsManager.MMS_CONFIG_MAX_MESSAGE_SIZE) }.getOrNull()?.takeIf { it > 0 } ?: (300 * 1024)
         return limit - 12 * 1024
     }
+
+    /** Sound and video go as they are or not at all: of the kinds the MMS standard lists, and small enough. */
+    fun carries(file: File, type: String, room: Int) = (ContentType.isSupportedAudioType(type) || ContentType.isSupportedVideoType(type)) && file.length() in 1..room
 
     /** [file] as it is if it fits, otherwise shrunk until it does. Null for a moving picture that is too big. */
     fun fit(file: File, type: String, sms: SmsManager): Picture? = fit(file, type, room(sms))
 
     internal fun fit(file: File, type: String, room: Int): Picture? {
         if (type in setOf("image/jpeg", "image/png", "image/gif") && file.length() <= room) return Picture(file.readBytes(), type)
-        if (type == "image/gif") return null
+        if (carries(file, type, room)) return Picture(file.readBytes(), type, lengthOf(file) ?: 5_000)
+        if (type == "image/gif" || !type.startsWith("image/")) return null
         var edge = 2048
         while (edge >= 320) {
             val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { d, info, _ ->
@@ -57,6 +64,18 @@ class Mms(private val context: Context) {
         return null
     }
 
+    private fun lengthOf(file: File): Long? {
+        val reader = MediaMetadataRetriever()
+        return try {
+            reader.setDataSource(file.path)
+            reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+        } catch (e: RuntimeException) {
+            null
+        } finally {
+            reader.release()
+        }
+    }
+
     internal fun pack(to: List<String>, text: String, picture: Picture?): ByteArray {
         val body = PduBody()
         val names = mutableListOf<String>()
@@ -68,9 +87,14 @@ class Mms(private val context: Context) {
             data = bytes
         })
         if (picture != null) {
-            val name = "image." + picture.type.substringAfter('/').replace("jpeg", "jpg")
+            val kind = picture.type.substringBefore('/')
+            val name = "$kind." + picture.type.substringAfter('/').let { mapOf("jpeg" to "jpg", "3gpp" to "3gp", "mpeg" to "mp3")[it] ?: it }
             part(name, picture.type, picture.bytes)
-            names += """<img src="$name" region="Image"/>"""
+            names += when (kind) {
+                "audio" -> """<audio src="$name"/>"""
+                "video" -> """<video src="$name" region="Image"/>"""
+                else -> """<img src="$name" region="Image"/>"""
+            }
         }
         if (text.isNotEmpty()) {
             part("text.txt", "text/plain", text.toByteArray(), CharacterSets.UTF_8)
@@ -78,7 +102,7 @@ class Mms(private val context: Context) {
         }
         // The running order, which some carriers insist on and expect first.
         val order = """<smil><head><layout><root-layout/><region id="Image" top="0" left="0" height="80%" width="100%"/>""" +
-            """<region id="Text" top="80%" left="0" height="20%" width="100%"/></layout></head><body><par dur="5000ms">${names.joinToString("")}</par></body></smil>"""
+            """<region id="Text" top="80%" left="0" height="20%" width="100%"/></layout></head><body><par dur="${picture?.millis ?: 5_000}ms">${names.joinToString("")}</par></body></smil>"""
         body.addPart(0, PduPart().apply {
             setContentId("smil".toByteArray()); setContentLocation("smil.xml".toByteArray()); setContentType("application/smil".toByteArray()); data = order.toByteArray()
         })

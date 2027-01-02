@@ -40,7 +40,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /** Just enough of the phone's own message store. */
-class FakePhone : ContentProvider() {
+class FakeTexts : ContentProvider() {
     class Sms(val id: Long, val thread: Long, val address: String, val body: String, val at: Long, val type: Int = 1)
 
     override fun onCreate() = true
@@ -80,10 +80,10 @@ class SmsSyncTest {
 
     @Before fun phone() {
         shadowOf(context).grantPermissions(Manifest.permission.READ_SMS)
-        for (authority in listOf("sms", "mms", "mms-sms")) Robolectric.buildContentProvider(FakePhone::class.java).create(authority)
-        FakePhone.texts.clear(); FakePhone.people.clear(); FakePhone.threads.clear()
-        FakePhone.people += mapOf(1L to "+15550100101", 2L to "+15550100102")
-        FakePhone.threads += mapOf(1L to "1", 2L to "1 2")
+        for (authority in listOf("sms", "mms", "mms-sms")) Robolectric.buildContentProvider(FakeTexts::class.java).create(authority)
+        FakeTexts.texts.clear(); FakeTexts.people.clear(); FakeTexts.threads.clear()
+        FakeTexts.people += mapOf(1L to "+15550100101", 2L to "+15550100102")
+        FakeTexts.threads += mapOf(1L to "1", 2L to "1 2")
     }
 
     @After fun close() = db.close()
@@ -91,31 +91,31 @@ class SmsSyncTest {
     private suspend fun words(id: String) = store.dao.watchMessages(id, 50).first().map { it.text }
 
     @Test fun `a message that was still on its way out is picked up later`() = runBlocking {
-        FakePhone.texts += FakePhone.Sms(51, 1, "+15550100101", "reply", now)
+        FakeTexts.texts += FakeTexts.Sms(51, 1, "+15550100101", "reply", now)
         sync.sync()
-        FakePhone.texts += FakePhone.Sms(50, 1, "+15550100101", "slow one", now - 1_000, type = 2)
+        FakeTexts.texts += FakeTexts.Sms(50, 1, "+15550100101", "slow one", now - 1_000, type = 2)
         sync.sync(); sync.sync()
         assertEquals(listOf("reply", "slow one"), words("TEXTS:thread:1"))
     }
 
     @Test fun `a new text that got a deleted one's number still arrives`() = runBlocking {
-        FakePhone.texts += FakePhone.Sms(7, 1, "+15550100101", "old", now - 5 * hour)
+        FakeTexts.texts += FakeTexts.Sms(7, 1, "+15550100101", "old", now - 5 * hour)
         sync.sync()
-        FakePhone.texts.clear(); FakePhone.texts += FakePhone.Sms(7, 1, "+15550100101", "new", now)
+        FakeTexts.texts.clear(); FakeTexts.texts += FakeTexts.Sms(7, 1, "+15550100101", "new", now)
         sync.sync(); sync.sync()
         assertEquals(listOf("new", "old"), words("TEXTS:thread:1"))
         assertTrue(store.dao.watchMessages("TEXTS:thread:1", 9).first().all { it.providerKey != null })
     }
 
     @Test fun `groups know everyone in them, and one missing number is no excuse`() = runBlocking {
-        FakePhone.texts += FakePhone.Sms(1, 2, "+15550100101", "hi all", now)
+        FakeTexts.texts += FakeTexts.Sms(1, 2, "+15550100101", "hi all", now)
         sync.sync()
         assertTrue(store.dao.conversation("TEXTS:thread:2")!!.isGroup)
         assertEquals(listOf("+15550100101", "+15550100102"), sync.recipients(2))
-        FakePhone.people.remove(2)
+        FakeTexts.people.remove(2)
         assertEquals(emptyList<String>(), sync.recipients(2))
-        FakePhone.threads[3] = "1 2"
-        FakePhone.texts += FakePhone.Sms(2, 3, "+15550100101", "hello", now)
+        FakeTexts.threads[3] = "1 2"
+        FakeTexts.texts += FakeTexts.Sms(2, 3, "+15550100101", "hello", now)
         sync.sync()
         assertTrue(store.dao.conversation("TEXTS:thread:3")!!.let { it.isGroup && it.address == null })
     }

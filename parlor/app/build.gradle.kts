@@ -84,6 +84,9 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.coil.compose)
     implementation(libs.coil.gif)
+    implementation(libs.coil.video)
+    implementation(libs.media3.exoplayer)
+    implementation(libs.media3.ui)
     implementation(libs.haze)
     // Only its message packing is used, so its networking dependencies stay out.
     implementation(libs.mms) { isTransitive = false }

@@ -14,8 +14,11 @@ import com.kzaller.parlor.data.ParlorDatabase
 import com.kzaller.parlor.data.Reactions
 import com.kzaller.parlor.data.Replies
 import com.kzaller.parlor.data.Reply
+import com.kzaller.parlor.data.Scheduled
 import com.kzaller.parlor.data.Source
+import com.kzaller.parlor.data.Stage
 import com.kzaller.parlor.data.name
+import com.kzaller.parlor.data.parts
 import com.kzaller.parlor.ui.discord
 import com.kzaller.parlor.ui.justEmoji
 import kotlinx.coroutines.flow.first
@@ -50,10 +53,40 @@ class ParityTest {
             db.execSQL("INSERT INTO messages VALUES (1,'a','Ana','hi',5,0,'RECEIVED',NULL,'sms:1',NULL)")
             db.version = 1
         }
-        val db = Room.databaseBuilder(context, ParlorDatabase::class.java, "old.db").addMigrations(ParlorDatabase.TO_2, ParlorDatabase.TO_3).allowMainThreadQueries().build()
+        val db = Room.databaseBuilder(context, ParlorDatabase::class.java, "old.db").addMigrations(ParlorDatabase.TO_2, ParlorDatabase.TO_3, ParlorDatabase.TO_4).allowMainThreadQueries().build()
         val row = db.dao().inbox().first().single()
         assertEquals("Ana", row.conversation.name); assertTrue(row.conversation.pinned); assertEquals(1, row.unread)
         assertEquals("hi", db.dao().watchMessages("a", 10).first().single().text)
+        assertNull(db.dao().message(1)!!.media)
+        // What is new works on the old data.
+        val later = db.dao().insert(Scheduled(conversationId = "a", text = "later", at = 9))
+        assertEquals(Stage.WAITING, db.dao().scheduled(later)!!.stage)
+        db.close()
+    }
+
+    @Test fun `an update from the last version keeps everything too`() = runBlocking {
+        val name = "three.db"
+        // Made by today's code, then put back to what version 3 looked like.
+        Room.databaseBuilder(context, ParlorDatabase::class.java, name).allowMainThreadQueries().build().apply {
+            dao().insert(Conversation("a", Source.TEXTS, "Ana", draft = "half a", lastAt = 5))
+            dao().insert(Message(1, "a", "Ana", "", 5, attachment = "content://mms/part/7", providerKey = "mms:3"))
+            dao().insert(Message(2, "a", null, "\u2764\uFE0F", 6, true, reactsTo = 1))
+            close()
+        }
+        SQLiteDatabase.openDatabase(context.getDatabasePath(name).path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+            db.execSQL("DROP TABLE scheduled")
+            db.execSQL("CREATE TABLE m (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, conversationId TEXT NOT NULL, sender TEXT, text TEXT NOT NULL, at INTEGER NOT NULL, fromMe INTEGER NOT NULL, delivery TEXT NOT NULL, attachment TEXT, providerKey TEXT, notifKey TEXT, hidden INTEGER NOT NULL DEFAULT 0, reactsTo INTEGER)")
+            db.execSQL("INSERT INTO m SELECT id, conversationId, sender, text, at, fromMe, delivery, attachment, providerKey, notifKey, hidden, reactsTo FROM messages")
+            db.execSQL("DROP TABLE messages"); db.execSQL("ALTER TABLE m RENAME TO messages")
+            db.execSQL("CREATE INDEX index_messages_conversationId_at ON messages (conversationId, at)")
+            db.execSQL("CREATE UNIQUE INDEX index_messages_providerKey ON messages (providerKey)")
+            db.execSQL("CREATE UNIQUE INDEX index_messages_notifKey ON messages (notifKey)")
+            db.version = 3
+        }
+        val db = Room.databaseBuilder(context, ParlorDatabase::class.java, name).addMigrations(ParlorDatabase.TO_2, ParlorDatabase.TO_3, ParlorDatabase.TO_4).allowMainThreadQueries().build()
+        assertEquals("half a", db.dao().conversation("a")!!.draft)
+        assertEquals(listOf("content://mms/part/7"), db.dao().message(1)!!.parts.map { it.uri })
+        assertEquals(1L, db.dao().message(2)!!.reactsTo)
         db.close()
     }
 

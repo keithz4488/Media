@@ -8,12 +8,14 @@ import androidx.room.Room
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.decode.ImageDecoderDecoder
+import coil.decode.VideoFrameDecoder
 import com.kzaller.parlor.data.Attachments
 import com.kzaller.parlor.data.Contacts
 import com.kzaller.parlor.data.HistoryImport
 import com.kzaller.parlor.data.MessageStore
 import com.kzaller.parlor.data.ParlorDatabase
 import com.kzaller.parlor.data.Prefs
+import com.kzaller.parlor.data.Scheduler
 import com.kzaller.parlor.data.Sender
 import com.kzaller.parlor.data.SmsSync
 import com.kzaller.parlor.notify.Alerts
@@ -28,17 +30,18 @@ import kotlinx.coroutines.launch
 class ParlorApplication : Application(), ImageLoaderFactory {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val prefs by lazy { Prefs(this) }
-    val store by lazy { MessageStore(Room.databaseBuilder(this, ParlorDatabase::class.java, "parlor.db").addMigrations(ParlorDatabase.TO_2, ParlorDatabase.TO_3).build()) }
+    val store by lazy { MessageStore(Room.databaseBuilder(this, ParlorDatabase::class.java, "parlor.db").addMigrations(ParlorDatabase.TO_2, ParlorDatabase.TO_3, ParlorDatabase.TO_4).build()) }
     val contacts by lazy { Contacts(this) }
     val sms by lazy { SmsSync(this, store, contacts, prefs) }
     val notifications by lazy { NotificationInbox(this, store, sms, prefs, alerts) }
     val alerts by lazy { Alerts(this, store, prefs) }
     val history by lazy { HistoryImport(this, store, prefs) }
     val sender by lazy { Sender(this, store, notifications, files, sms::recipients) }
+    val scheduler by lazy { Scheduler(this, store, notifications, sender, alerts) }
     val files by lazy { Attachments(this) }
 
-    /** So GIFs move. */
-    override fun newImageLoader() = ImageLoader.Builder(this).components { add(ImageDecoderDecoder.Factory()) }.build()
+    /** So GIFs move, and videos show a frame of themselves. */
+    override fun newImageLoader() = ImageLoader.Builder(this).components { add(ImageDecoderDecoder.Factory()); add(VideoFrameDecoder.Factory()) }.build()
 
     private var observing = false
     private var pendingSync: Job? = null
@@ -49,6 +52,7 @@ class ParlorApplication : Application(), ImageLoaderFactory {
         alerts
         startTexts()
         scope.launch(Dispatchers.IO) { files.tidy(); store.wipe() }
+        scope.launch { scheduler.sendDue() }
     }
 
     /** Safe to call again once permission arrives. */

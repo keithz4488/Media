@@ -23,6 +23,7 @@ import java.util.UUID
 /** Something picked to send, already copied into the app, since access to the original can lapse at any time. */
 data class Attached(val path: String, val name: String, val type: String) {
     val isImage get() = type.startsWith("image/")
+    val isAudio get() = type.startsWith("audio/")
 }
 
 class Attachments(private val context: Context) {
@@ -44,14 +45,17 @@ class Attachments(private val context: Context) {
         }.onFailure { Log.w("Parlor", "Could not take a file", it) }.getOrNull()
     }
 
-    /** A copy of a message's picture with a proper name and type, which the stored one lacks. */
+    /** A copy of a message's picture, video or other part with a proper name and type, which the stored one lacks. */
     suspend fun picture(address: String): Attached? = withContext(Dispatchers.IO) {
         runCatching {
             val uri = Uri.parse(address)
             val look = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             context.contentResolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it, null, look) }
-            val type = look.outMimeType ?: "image/jpeg"
-            val file = File(File(outbox, UUID.randomUUID().toString()).apply { mkdirs() }, "Textris-${System.currentTimeMillis()}.${type.substringAfter('/').replace("jpeg", "jpg")}")
+            val types = MimeTypeMap.getSingleton()
+            val type = look.outMimeType ?: context.contentResolver.getType(uri)?.substringBefore(';')?.lowercase()
+                ?: types.getMimeTypeFromExtension(uri.lastPathSegment.orEmpty().substringAfterLast('.')) ?: "image/jpeg"
+            val ending = if (type.endsWith("vcard")) "vcf" else types.getExtensionFromMimeType(type) ?: type.substringAfter('/')
+            val file = File(File(outbox, UUID.randomUUID().toString()).apply { mkdirs() }, "Textris-${System.currentTimeMillis()}.${ending.replace("jpeg", "jpg")}")
             context.contentResolver.openInputStream(uri)!!.use { input -> file.outputStream().use { input.copyTo(it) } }
             Attached(file.path, file.name, type)
         }.onFailure { Log.w("Parlor", "Could not copy a picture", it) }.getOrNull()
@@ -64,15 +68,18 @@ class Attachments(private val context: Context) {
         return withContext(Dispatchers.IO) {
             runCatching {
                 val resolver = context.contentResolver
-                val to = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, ContentValues().apply {
+                val to = resolver.insert(if (a.type.startsWith("video/")) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI, ContentValues().apply {
                     put(MediaStore.Images.Media.DISPLAY_NAME, a.name)
                     put(MediaStore.Images.Media.MIME_TYPE, a.type)
-                    put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Textris")
+                    put(MediaStore.Images.Media.RELATIVE_PATH, if (a.type.startsWith("video/")) "Movies/Textris" else "Pictures/Textris")
                 })!!
                 resolver.openOutputStream(to)!!.use { out -> File(a.path).inputStream().use { it.copyTo(out) } }
             }.onFailure { Log.w("Parlor", "Could not save a picture", it) }.isSuccess
         }
     }
+
+    /** Somewhere to record into. */
+    fun blank(name: String) = File(File(outbox, UUID.randomUUID().toString()).apply { mkdirs() }, name)
 
     /** A packed message, for Android to pick up and send. */
     fun parcel(bytes: ByteArray): Uri =

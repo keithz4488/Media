@@ -4,7 +4,11 @@ import com.kzaller.parlor.data.Route
 import android.content.ClipData
 import androidx.lifecycle.lifecycleScope
 import com.kzaller.parlor.data.Message
+import com.kzaller.parlor.data.Part
+import com.kzaller.parlor.data.parts
+import com.kzaller.parlor.ui.LaterActions
 import com.kzaller.parlor.data.Replies
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import android.Manifest
 import android.app.ActivityOptions
@@ -246,17 +250,24 @@ class MainActivity : ComponentActivity() {
     private fun Chat(state: ChatState, sideBySide: Boolean) {
         val id = state.conversation.id
         key(id) {
+            val mic = remember { if (packageManager.hasSystemFeature(PackageManager.FEATURE_MICROPHONE)) vm.mic(state.conversation) else null }
             ChatScreen(
                 state,
                 ChatActions(
                     back = if (sideBySide) null else ({ vm.open(null) }),
                     send = { if (state.route == Route.HAND_OVER) launch { startActivity(vm.handOver(state.conversation, it)) } else vm.send(id, it) }, react = { m, emoji -> vm.react(id, m, emoji) }, attach = vm::attach,
                     sendFile = { text, file -> vm.sendFile(state.conversation, text, file)?.let { launch { startActivity(it) } } }, retry = { vm.retry(it) },
-                    openOriginal = { openOriginal(state.conversation) },
+                    openOriginal = { openOriginal(state.conversation) }, openBeside = if (sideBySide) ({ openBeside(state.conversation) }) else null,
                     seen = { vm.markRead(id) }, favorite = { vm.setPinned(id, it) }, loadOlder = vm::loadOlder,
                     draft = { vm.saveDraft(id, it) }, carried = { vm.carriedTo(id) }, find = { vm.find(id, it) }, reach = { vm.reach(it) },
                     pictures = { vm.pictures(id) }, targets = { vm.targets(id) }, forward = { to, m -> vm.forward(to, m) },
                     share = ::share, save = ::saveToGallery, delete = { vm.delete(it) }, mute = { vm.mute(id, it) }, rename = { vm.rename(id, it) },
+                    openPart = ::openPart, mic = mic,
+                    later = LaterActions(
+                        { text, at -> vm.schedule(id, text, at) }, { which, text, at -> vm.reschedule(which, text, at) }, { vm.unschedule(it) },
+                        // Once the other app has it, it is no longer ours to send.
+                        { s -> if (state.route == Route.HAND_OVER) launch { startActivity(vm.handOver(state.conversation, s.text)); vm.unschedule(s.id) } else vm.sendNow(s.id) },
+                    ),
                     call = state.conversation.address?.takeIf { state.conversation.source == Source.TEXTS && !state.conversation.isGroup && !isRcsGroup(it) }
                         ?.let { number -> { launch { startActivity(Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", number, null))) } } },
                 ),
@@ -301,21 +312,38 @@ class MainActivity : ComponentActivity() {
             if (runCatching { direct.send(this, 0, null, null, null, null, options) }.isSuccess) return
         }
         launch {
-            if (c.source == Source.TEXTS && c.address != null && !isRcsGroup(c.address)) {
-                startActivity(Intent(Intent.ACTION_SENDTO, Uri.fromParts("smsto", c.address, null)))
-            } else {
-                val packages = c.source.packages.toList().let {
-                    if (c.source == Source.TEXTS) listOfNotNull(Telephony.Sms.getDefaultSmsPackage(this)) + it else it
-                }
-                startActivity(packages.firstNotNullOfOrNull { packageManager.getLaunchIntentForPackage(it) } ?: throw ActivityNotFoundException())
-            }
+            startActivity(texting(c) ?: appOf(c) ?: throw ActivityNotFoundException())
+        }
+    }
+
+    private fun texting(c: Conversation) = c.address?.takeIf { c.source == Source.TEXTS && !c.isGroup && !isRcsGroup(it) }
+        ?.let { Intent(Intent.ACTION_SENDTO, Uri.fromParts("smsto", it, null)) }
+
+    private fun appOf(c: Conversation): Intent? {
+        val packages = c.source.packages.toList().let {
+            if (c.source == Source.TEXTS) listOfNotNull(Telephony.Sms.getDefaultSmsPackage(this)) + it else it
+        }
+        return packages.firstNotNullOfOrNull { packageManager.getLaunchIntentForPackage(it) }
+    }
+
+    /**
+     * In the other half of the screen. Where a notification leads cannot be told to open there, so the app itself goes
+     * there first, and the chat then opens in it.
+     */
+    private fun openBeside(c: Conversation) = launch {
+        val beside = Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT or Intent.FLAG_ACTIVITY_NEW_TASK
+        val text = texting(c)
+        startActivity((text ?: appOf(c) ?: throw ActivityNotFoundException()).addFlags(beside))
+        if (text == null && vm.contentIntentFor(c.id) != null) lifecycleScope.launch {
+            delay(900)
+            openOriginal(c)
         }
     }
 
     /** Android's own share menu, for any app on the phone. */
     private fun share(m: Message) {
         lifecycleScope.launch {
-            val a = m.attachment?.let { vm.picture(it) }
+            val a = m.parts.firstOrNull()?.let { vm.picture(it.uri) }
             val words = Replies.body(m.text)
             val out = Intent(Intent.ACTION_SEND).setType(a?.type ?: "text/plain")
             if (words.isNotEmpty()) out.putExtra(Intent.EXTRA_TEXT, words)
@@ -326,9 +354,19 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** A contact card or file, in whichever app knows what to do with it. */
+    private fun openPart(p: Part) {
+        lifecycleScope.launch {
+            val a = vm.picture(p.uri) ?: return@launch Toast.makeText(this@MainActivity, "Could not read that file", Toast.LENGTH_SHORT).show()
+            this@MainActivity.launch {
+                startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(vm.lend(a), if (p.isCard) "text/x-vcard" else p.type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+            }
+        }
+    }
+
     private fun saveToGallery(address: String) {
         lifecycleScope.launch {
-            Toast.makeText(this@MainActivity, if (vm.saveToGallery(address)) "Saved to your gallery" else "Could not save that picture", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this@MainActivity, if (vm.saveToGallery(address)) "Saved to your gallery" else "Could not save that", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -336,7 +374,7 @@ class MainActivity : ComponentActivity() {
         try {
             start()
         } catch (e: ActivityNotFoundException) {
-            Toast.makeText(this, "That app is not on this phone", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "No app on this phone can do that", Toast.LENGTH_SHORT).show()
         }
     }
 }
