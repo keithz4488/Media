@@ -3,6 +3,7 @@ package com.kzaller.parlor.ui
 import com.kzaller.parlor.data.Reactions
 import com.kzaller.parlor.data.Replies
 import android.app.Application
+import android.widget.Toast
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.kzaller.parlor.ParlorApplication
@@ -13,9 +14,12 @@ import com.kzaller.parlor.data.Message
 import com.kzaller.parlor.data.MessageStore
 import com.kzaller.parlor.data.Route
 import com.kzaller.parlor.data.Source
+import com.kzaller.parlor.data.everyone
 import com.kzaller.parlor.data.routeFor
 import com.kzaller.parlor.notify.ParlorListenerService
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -23,7 +27,9 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** [rows] is newest first and already limited to sources that are switched on. */
 data class InboxState(
@@ -51,6 +57,10 @@ data class ChatState(
     /** Whether this can go out without leaving for the other app. */
     val takes: (Attached) -> Boolean = { false },
 )
+
+/** Something another app handed us to send. */
+data class Shared(val text: String, val file: Attached? = null)
+data class Composing(val id: Long, val shared: Shared? = null)
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ParlorViewModel(application: Application) : AndroidViewModel(application) {
@@ -160,7 +170,54 @@ class ParlorViewModel(application: Application) : AndroidViewModel(application) 
     fun react(id: String, to: Message, emoji: String) = app.scope.launch { app.sender.send(id, emoji, to.id) }
     fun retry(messageId: Long) = app.scope.launch { app.sender.retry(messageId) }
 
-    fun startText(number: String) = viewModelScope.launch { app.sms.open(number)?.let(::open) }
+    /** The "New message" screen, while it is showing. */
+    val composing = MutableStateFlow<Composing?>(null)
+    private var taking: Job? = null
+    private var starting: Job? = null
+
+    /** Opens it, holding what another app shared, if that is how we got here. */
+    fun compose(text: String = "", file: android.net.Uri? = null) {
+        val new = Composing(System.nanoTime(), if (text.isBlank() && file == null) null else Shared(text))
+        open(null)
+        composing.value = new
+        // Copied straight away, since the other app's permission to read it does not last.
+        taking = file?.let {
+            viewModelScope.launch {
+                val taken = app.files.take(it)
+                if (taken == null) say("Could not read that file")
+                composing.update { c -> if (c?.id != new.id) c else c.copy(shared = Shared(text, taken).takeIf { s -> s.text.isNotBlank() || s.file != null }) }
+            }
+        }
+    }
+
+    /** Also once the chosen chat is on screen in its place. */
+    fun doneComposing() { composing.value = null }
+
+    suspend fun everyone() = withContext(Dispatchers.IO) {
+        everyone(app.contacts.people(), dao.recent().filter { it.source in prefs.sources.value })
+    }
+
+    fun start(numbers: List<String>) = go { app.sms.open(numbers) }
+    fun startIn(chat: Conversation) = go { chat.id }
+
+    private fun go(find: suspend () -> String?) {
+        // A second tap must not put the same words in twice.
+        if (starting?.isActive == true) return
+        starting = viewModelScope.launch {
+            val at = composing.value ?: return@launch
+            taking?.join()
+            val id = find() ?: return@launch say("Could not start that chat")
+            val shared = (composing.value?.takeIf { it.id == at.id } ?: return@launch).shared
+            if (shared != null) {
+                shared.file?.let { carried = id to it }
+                val draft = dao.conversation(id)?.draft.orEmpty()
+                if (shared.text.isNotBlank()) dao.setDraft(id, if (draft.isBlank()) shared.text else "$draft\n${shared.text}")
+            }
+            open(id)
+        }
+    }
+
+    private fun say(words: String) = Toast.makeText(app, words, Toast.LENGTH_SHORT).show()
 
     fun setSource(source: Source, on: Boolean) {
         prefs.setSource(source, on)

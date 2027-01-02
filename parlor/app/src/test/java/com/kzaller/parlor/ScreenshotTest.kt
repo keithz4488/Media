@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -19,7 +20,9 @@ import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -35,17 +38,23 @@ import com.kzaller.parlor.data.GameTheme
 import com.kzaller.parlor.data.ImportState
 import com.kzaller.parlor.data.InboxRow
 import com.kzaller.parlor.data.Message
+import com.kzaller.parlor.data.Person
 import com.kzaller.parlor.data.Route
 import com.kzaller.parlor.data.Source
+import com.kzaller.parlor.data.everyone
+import com.kzaller.parlor.data.name
 import com.kzaller.parlor.ui.ChatActions
 import com.kzaller.parlor.ui.ChatScreen
 import com.kzaller.parlor.ui.ChatState
 import com.kzaller.parlor.ui.InboxActions
 import com.kzaller.parlor.ui.InboxScreen
+import com.kzaller.parlor.ui.NewMessageActions
+import com.kzaller.parlor.ui.NewMessageScreen
 import com.kzaller.parlor.ui.ParlorTheme
 import com.kzaller.parlor.ui.SetupActions
 import com.kzaller.parlor.ui.SetupScreen
 import com.kzaller.parlor.ui.SetupState
+import com.kzaller.parlor.ui.Shared
 import com.kzaller.parlor.ui.buildInbox
 import org.junit.Rule
 import org.junit.Test
@@ -272,6 +281,62 @@ class ScreenshotTest {
         compose.onNodeWithContentDescription("Send").performClick()
         compose.waitForIdle()
         org.junit.Assert.assertEquals(listOf("on our way"), sent)
+    }
+    private val book = everyone(
+        listOf("Ada Okafor" to "0111", "Ben Castellano" to "0112", "Jules Moreau" to "0113", "Marcus Bell" to "0107", "Nora Whitfield" to "0101", "Priya Raman" to "0105", "Theo Marsh" to "0102")
+            .map { (name, last) -> Person(name, "(555) 010-$last", "Mobile") } + Person("Nora Whitfield", "(555) 010-0121", "Work"),
+        people.map { r -> r.conversation.copy(address = mapOf("1" to "5550100101", "4" to "5550100102", "7" to "5550100107", "8" to "5550100142")[r.conversation.id]) },
+    )
+    @Test fun startingAGroupText() {
+        val started = mutableListOf<List<String>>()
+        compose.setContent { ParlorTheme { NewMessageScreen(null, NewMessageActions(load = { book }, start = { started += it })) } }
+        compose.onNodeWithText("Recent").assertIsDisplayed()
+        save("new-message")
+        compose.onNodeWithText("Ada Okafor").performClick()
+        org.junit.Assert.assertEquals(listOf(listOf("(555) 010-0111")), started)
+        started.clear()
+        compose.onNodeWithText("New group text").performClick()
+        compose.onAllNodesWithText("Theo Marsh").onFirst().performClick()
+        compose.onNodeWithContentDescription("Add someone").performTextInput("whit")
+        compose.waitForIdle()
+        compose.onNodeWithText("Ada Okafor").assertDoesNotExist()
+        compose.onNodeWithText("Mobile \u00B7 (555) 010-0101").performClick()
+        compose.onNodeWithContentDescription("Add someone").performTextInput("5550100199")
+        compose.onNodeWithText("Add (555) 010-0199").performClick()
+        compose.waitForIdle()
+        save("new-group")
+        compose.onNodeWithContentDescription("Remove Theo Marsh").performClick()
+        compose.onNodeWithText("Start group with 2").performClick()
+        org.junit.Assert.assertEquals(listOf(listOf("(555) 010-0101", "5550100199")), started)
+    }
+    @Test fun textingANumber() {
+        val started = mutableListOf<List<String>>()
+        compose.setContent { ParlorTheme(false) { NewMessageScreen(null, NewMessageActions(load = { book }, start = { started += it })) } }
+        compose.onNodeWithContentDescription("Name or number").performTextInput("555 010-0199")
+        compose.onNodeWithText("Text (555) 010-0199").assertIsDisplayed()
+        save("new-number")
+        compose.onNodeWithContentDescription("Name or number").performImeAction()
+        org.junit.Assert.assertEquals(listOf(listOf("5550100199")), started)
+    }
+    @Test fun sharingIntoAChat() {
+        val picked = mutableListOf<String>()
+        compose.setContent { ParlorTheme(false) { NewMessageScreen(Shared("Lantern has a new menu: example.com/menu"), NewMessageActions(load = { book }, start = {}, chat = { picked += it.name })) } }
+        compose.waitForIdle()
+        save("share-into")
+        compose.onNodeWithText("Saturday raid").performClick()
+        compose.onNodeWithContentDescription("Name or number").performTextInput("marc")
+        compose.waitForIdle()
+        // Their chat, and not a second time as a contact.
+        compose.onAllNodesWithText("Marcus Bell").assertCountEquals(1)
+        compose.onNodeWithText("Marcus Bell").performClick()
+        org.junit.Assert.assertEquals(listOf("Saturday raid", "Marcus Bell"), picked)
+    }
+    @Test fun aNewEmptyChatCanBeWrittenIn() {
+        val sent = mutableListOf<String>()
+        compose.setContent { ParlorTheme { ChatScreen(ChatState(Conversation("x", Source.TEXTS, "Nora Whitfield, Theo Marsh", true, smsThreadId = 3, draft = "hello you two"), emptyList(), Route.MMS), ChatActions(back = {}, send = { sent += it })) } }
+        save("new-empty")
+        compose.onNodeWithContentDescription("Send").performClick()
+        org.junit.Assert.assertEquals(listOf("hello you two"), sent)
     }
     @Test fun welcome() = shoot("welcome") { SetupScreen(SetupState(true, true, false, enabled, false), SetupActions()) }
 

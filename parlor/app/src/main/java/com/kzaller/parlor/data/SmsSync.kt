@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Telephony
+import android.telephony.PhoneNumberUtils
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -67,17 +68,23 @@ class SmsSync(
     /** Everyone in a group text. Empty if any of them is unknown, rather than leave someone out. */
     suspend fun recipients(threadId: Long): List<String> = withContext(Dispatchers.IO) {
         if (!permitted()) return@withContext emptyList()
-        runCatching { loadRecipients()[threadId].orEmpty() }.getOrDefault(emptyList()).takeIf { all -> all.none { it.isBlank() || isRcsGroup(it) } }.orEmpty()
+        runCatching { loadRecipients()[threadId].orEmpty() }.getOrDefault(emptyList()).ifEmpty { prefs.startedWith(threadId) }
+            .takeIf { all -> all.none { it.isBlank() || isRcsGroup(it) } }.orEmpty()
     }
 
-    /** Finds or starts the chat for a phone number. Returns its id. */
-    suspend fun open(number: String): String? = withContext(Dispatchers.IO) {
-        if (!permitted()) return@withContext null
+    /** Finds or starts the chat with these phone numbers: a group text if there are several. Returns its id. */
+    suspend fun open(numbers: List<String>): String? = withContext(Dispatchers.IO) {
+        // Without what a contact may carry after a pause, such as an extension.
+        val people = numbers.map { PhoneNumberUtils.extractNetworkPortion(it).ifEmpty { it } }
+            .fold(emptyList<String>()) { all, n -> if (all.any { sameNumber(it, n) }) all else all + n }
+        if (!permitted() || people.isEmpty()) return@withContext null
         lock.withLock {
             runCatching {
-                val thread = Telephony.Threads.getOrCreateThreadId(context, number)
-                store.transaction { conversationFor(thread, lazy { emptyMap() }, number) }?.id
-            }.getOrNull()
+                // The phone knows its threads by who is in them, so this never starts a second one.
+                val thread = Telephony.Threads.getOrCreateThreadId(context, people.toSet())
+                if (people.size > 1) prefs.setStartedWith(thread, people)
+                store.transaction { conversationFor(thread, lazy { mapOf(thread to people) }, null) }?.id
+            }.onFailure { Log.w("Parlor", "Could not start a chat", it) }.getOrNull()
         }
     }
 
