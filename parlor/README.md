@@ -41,6 +41,8 @@ Settings > Your Discord server shows one server's channels with their history, p
 they are written while Textris is open. It reads through a bot that you make yourself, so its token is the only
 thing needed; it is kept encrypted on the phone. The bot asks only for View Channels and Read Message History.
 
+With a server connected, the rest of Discord stays out of Textris unless you turn off "Only show this server", and channels can be switched off one by one.
+
 The bot never writes. Replies go through Discord's own notification while there is one, as you. Otherwise your words are copied and Discord opens
 at that channel, which is also where reactions are made. Alerts still come from Discord's notifications. Direct messages are out of a bot's reach and work as before.
 

@@ -35,6 +35,8 @@ class DiscordActions(
     val check: () -> Unit = {},
     val choose: (String) -> Unit = {},
     val setRoom: (String, Boolean) -> Unit = { _, _ -> },
+    val setRooms: (Boolean) -> Unit = {},
+    val setOnly: (Boolean) -> Unit = {},
     /** Opens a web page. */
     val open: (String) -> Unit = {},
 )
@@ -93,6 +95,12 @@ internal fun DiscordSetup(state: DiscordState, actions: DiscordActions) {
         if (server != null) {
             Text(server.second, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.titleMedium)
             quiet(if (state.live) "Connected. New messages show up as they are written." else "Connects when $APP is open.")
+            Toggle("Only show this server", "Leaves your other servers and direct messages out of $APP. Discord still alerts you to them itself.", state.only, null, actions.setOnly)
+            val on = state.rooms.count { it.on }
+            if (state.rooms.size > 1) Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Channels, $on of ${state.rooms.size} on", style = MaterialTheme.typography.titleMedium)
+                link(if (on > 0) "Switch all off" else "Switch all on") { actions.setRooms(on == 0) }
+            }
             val many = state.rooms.size > FEW + 2
             var all by rememberSaveable { mutableStateOf(false) }
             for (r in if (many && !all) state.rooms.take(FEW) else state.rooms) Toggle(

@@ -39,7 +39,13 @@ data class DiscordState(
     val canRead: Boolean = true,
     val live: Boolean = false,
     val problem: String? = null,
-)
+    /** Whether the rest of Discord, other servers and direct messages alike, is left out of Textris. */
+    val only: Boolean = true,
+    /** Channels switched off, and the threads in them. */
+    val hidden: Set<String> = emptySet(),
+) {
+    fun shows(c: Conversation) = c.source != Source.DISCORD || if (c.channel == null) !only || server == null else c.channel !in hidden
+}
 
 /**
  * One Discord server, read by your own bot: history, pictures, edits and reactions, and new messages as they are
@@ -55,7 +61,8 @@ class DiscordServer(
     val api by lazy { make { token } }
 
     private val _state = MutableStateFlow(
-        DiscordState(connected = token != null, server = kept.getString("server", null)?.let { it to kept.getString("serverName", "").orEmpty() }),
+        DiscordState(connected = token != null, server = kept.getString("server", null)?.let { it to kept.getString("serverName", "").orEmpty() },
+            only = kept.getBoolean("only", true), hidden = kept.getStringSet("off", null).orEmpty()),
     )
     val state: StateFlow<DiscordState> = _state
 
@@ -78,7 +85,7 @@ class DiscordServer(
         val new = typed.trim().removePrefix("Bot ").trim()
         if (new.isEmpty()) return@launch
         token = new
-        _state.value = DiscordState(busy = true)
+        _state.value = DiscordState(busy = true, only = state.value.only)
         val fine = try {
             look()
             true
@@ -121,13 +128,47 @@ class DiscordServer(
         check()
     }
 
-    fun setRoom(id: String, on: Boolean) = scope.launch {
-        off = if (on) off - id else off + id
+    fun setRoom(id: String, on: Boolean) = scope.launch { switch(setOf(id), on) }
+    fun setRooms(on: Boolean) = scope.launch { switch(rooms.values.mapTo(HashSet()) { it.under }, on) }
+
+    private suspend fun switch(ids: Set<String>, on: Boolean) {
+        off = if (on) off - ids else off + ids
         showRooms()
-        for ((room, info) in rooms) if (info.under == id) {
-            dao.byChannel(room)?.let { dao.setArchived(it.id, !on) }
-            if (on) attempt { catchUp(room) }
+        if (on) for ((room, info) in rooms) if (info.under in ids) {
+            dao.byChannel(room)?.let { dao.setArchived(it.id, false) }
+            if (info.newest != null && room !in shut) attempt { catchUp(room) }
         }
+    }
+
+    fun setOnly(on: Boolean) {
+        kept.edit { putBoolean("only", on) }
+        _state.update { it.copy(only = on) }
+    }
+
+    /** Which channel one of Discord's notifications is about. They are titled "Server #channel". */
+    private fun roomOf(chatKey: String, title: String): String? {
+        rooms.keys.firstOrNull { it in chatKey }?.let { return it }
+        val server = state.value.server?.second?.ifEmpty { null } ?: return null
+        return rooms.entries.singleOrNull { same(title, "$server ${it.value.name}") }?.key
+    }
+
+    private fun same(a: String, b: String) = a.filterNot(Char::isWhitespace).equals(b.filterNot(Char::isWhitespace), ignoreCase = true)
+
+    /** Whether a notification belongs in Textris. [known] is the chat it would go to, if there is one. */
+    fun wants(chatKey: String, title: String, known: Conversation?): Boolean {
+        val s = state.value
+        if (token == null || s.server == null) return true
+        val room = known?.channel ?: roomOf(chatKey, title)
+        if (room != null) return room !in s.hidden
+        // The channels may not have been fetched yet; the server's name is enough to go by.
+        return !s.only || (s.server.second.isNotEmpty() && title.trim().startsWith(s.server.second, ignoreCase = true))
+    }
+
+    /** Makes one chat of what notifications and the bot each have of a channel. */
+    suspend fun tie(c: Conversation, chatKey: String): Conversation = if (c.channel != null || token == null) c else store.transaction {
+        val room = roomOf(chatKey, c.title) ?: return@transaction c
+        dao.byChannel(room)?.let { return@transaction store.join(it, c) }
+        c.copy(channel = room, title = rooms.getValue(room).name, isGroup = true).also { dao.update(it) }
     }
 
     private fun why(e: IOException) = when ((e as? Refused)?.code) {
@@ -152,6 +193,8 @@ class DiscordServer(
         }
         if (chosen != null) {
             loadRooms(chosen.first)
+            // From before the bot was here.
+            for (c in dao.recent()) if (c.source == Source.DISCORD && c.channel == null) tie(c, c.id)
             _state.update { it.copy(busy = false) }
         }
     }
@@ -173,7 +216,7 @@ class DiscordServer(
         showRooms()
     }
 
-    private fun showRooms() = _state.update { s -> s.copy(rooms = rooms.filter { it.key == it.value.under }.map { (id, r) -> Room(id, r.name, id !in off, id !in shut) }) }
+    private fun showRooms() = _state.update { s -> s.copy(rooms = rooms.filter { it.key == it.value.under }.map { (id, r) -> Room(id, r.name, id !in off, id !in shut) }, hidden = off + rooms.filterValues { it.under in off }.keys) }
 
     private fun on(channel: String) = rooms[channel]?.let { it.under !in off } == true
 

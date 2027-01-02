@@ -14,6 +14,7 @@ import android.util.Log
 import androidx.core.graphics.drawable.toBitmap
 import com.kzaller.parlor.data.Conversation
 import com.kzaller.parlor.data.Delivery
+import com.kzaller.parlor.data.DiscordServer
 import com.kzaller.parlor.data.Message
 import com.kzaller.parlor.data.MessageStore
 import com.kzaller.parlor.data.Prefs
@@ -34,8 +35,7 @@ class NotificationInbox(
     private val sms: SmsSync,
     private val prefs: Prefs,
     private val alerts: Alerts,
-    /** Fetches what is new in a Discord channel, if the bot reads it. */
-    private val catchUp: suspend (String) -> Unit = {},
+    private val discord: DiscordServer? = null,
 ) {
     private val dao = store.dao
     private val groups = RcsGroups(store)
@@ -50,7 +50,8 @@ class NotificationInbox(
         // Let the phone's own copy land first so a text joins its existing thread.
         if (source == Source.TEXTS) sms.sync()
 
-        val conversation = store.transaction { conversationFor(source, parsed) }
+        if (source == Source.DISCORD && discord?.wants(parsed.chatKey, parsed.title, dao.conversation("$source:chat:${parsed.chatKey}")) == false) return
+        val conversation = store.transaction { conversationFor(source, parsed) }.let { if (source == Source.DISCORD && discord != null) discord.tie(it, parsed.chatKey) else it }
         val handle = NotificationParser.replyHandle(key, n)
         _handles.update { all ->
             val old = all[conversation.id]
@@ -60,7 +61,7 @@ class NotificationInbox(
         saveAvatar(conversation, parsed.avatar)
 
         // The bot's copy is the better one: whole, and with its pictures.
-        if (conversation.channel != null) withTimeoutOrNull(8_000) { runCatching { catchUp(conversation.channel) } }
+        if (conversation.channel != null) withTimeoutOrNull(8_000) { runCatching { discord?.catchUp(conversation.channel) } }
 
         val fresh = mutableListOf<ParsedMessage>()
         for (m in parsed.messages) {

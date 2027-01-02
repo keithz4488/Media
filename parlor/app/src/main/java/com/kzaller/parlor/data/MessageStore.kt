@@ -43,6 +43,11 @@ class MessageStore(private val db: ParlorDatabase) {
 
     /** [channel], read by the bot, goes on as [seen], which notifications started and replies go by. */
     suspend fun join(channel: Conversation, seen: Conversation): Conversation {
+        for (m in dao.onlyNotified(seen.id)) {
+            val twin = sameOnDiscord(channel.id, m.fromMe, m.text, m.at, fromNotification = true) ?: continue
+            dao.deleteMessage(m.id)
+            dao.update(twin.copy(notifKey = m.notifKey, hidden = twin.hidden || m.hidden))
+        }
         dao.moveMessages(channel.id, seen.id)
         dao.moveScheduled(channel.id, seen.id)
         val one = seen.copy(
@@ -51,8 +56,9 @@ class MessageStore(private val db: ParlorDatabase) {
         )
         dao.deleteConversation(channel.id)
         dao.update(one)
+        refreshLast(one.id)
         moved.tryEmit(channel.id to seen.id)
-        return one
+        return dao.conversation(one.id)!!
     }
 
     /**

@@ -204,6 +204,29 @@ class DiscordTest {
         assertEquals("https://discord.com/channels/5/$GENERAL/${id(0)}", discord.link(chat(), shown().first()))
     }
 
+    @Test fun `only the chosen server shows, and only the channels left on`() = runBlocking {
+        rooms.getValue(GENERAL) += listOf(said(id(10), "hi **all**"), said(id(3), "newer"))
+        // Kept by notifications from before the bot: this server under its full title, and somewhere else.
+        val ours = Conversation("DISCORD:chat:zz", Source.DISCORD, "Arcade #general", isGroup = true)
+        val other = Conversation("DISCORD:chat:yy", Source.DISCORD, "Elsewhere #general", isGroup = true)
+        store.dao.insert(ours); store.dao.insert(other)
+        store.ingest(Message(conversationId = ours.id, sender = "Ozzie", text = "hi all", at = now - 10 * 60_000L, notifKey = "n1"))
+        store.ingest(Message(conversationId = other.id, sender = "Wren", text = "hey", at = now - 10 * 60_000L, notifKey = "n2"))
+        connect()
+        until("caught up") { shown().size == 2 }
+        assertEquals(ours.id, chat().id)
+        fun shows(c: Conversation) = discord.state.value.shows(c)
+        assertTrue(shows(chat())); assertFalse(shows(other)); assertTrue(shows(Conversation("t", Source.TEXTS, "Ana")))
+        assertTrue(discord.wants("zz", "Arcade #general", null)); assertTrue(discord.wants("new", "Arcade #brand-new", null))
+        assertFalse(discord.wants("yy", "Elsewhere #general", other)); assertFalse(discord.wants("dm", "Wren", null))
+        discord.setRooms(false).join()
+        assertFalse(shows(chat())); assertFalse(discord.wants("zz", "Arcade #general", chat()))
+        discord.setRoom(GENERAL, true).join()
+        assertTrue(shows(chat())); assertEquals(listOf(true, false), discord.state.value.rooms.map { it.on })
+        discord.setOnly(false)
+        assertTrue(shows(other)); assertTrue(discord.wants("dm", "Wren", null))
+    }
+
     @Test fun `a wrong token is not kept, and a missing switch is noticed`() = runBlocking {
         discord.connect("bad").join()
         assertFalse(discord.state.value.connected)

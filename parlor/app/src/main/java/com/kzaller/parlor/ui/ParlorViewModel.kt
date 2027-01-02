@@ -89,8 +89,8 @@ class ParlorViewModel(application: Application) : AndroidViewModel(application) 
         if (it.isBlank()) dao.inbox() else dao.search(MessageStore.likePattern(it))
     }
 
-    val inbox = combine(rows, query, showArchived, prefs.sources) { all, query, archived, enabled ->
-        buildInbox(all, query, archived, enabled)
+    val inbox = combine(rows, query, showArchived, prefs.sources, app.discord.state) { all, query, archived, enabled, discord ->
+        buildInbox(all.filter { discord.shows(it.conversation) }, query, archived, enabled)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), InboxState())
 
     /** How far back the open chat is loaded; grows as you scroll up. */
@@ -165,7 +165,7 @@ class ParlorViewModel(application: Application) : AndroidViewModel(application) 
 
     /** Every other chat. */
     suspend fun targets(from: String): List<Conversation> = dao.recent().filter {
-        it.id != from && it.source in prefs.sources.value
+        it.id != from && it.source in prefs.sources.value && app.discord.state.value.shows(it)
     }
 
     private var carried: Pair<String, Attached>? = null
@@ -210,7 +210,7 @@ class ParlorViewModel(application: Application) : AndroidViewModel(application) 
     fun doneComposing() { composing.value = null }
 
     suspend fun everyone() = withContext(Dispatchers.IO) {
-        everyone(app.contacts.people(), dao.recent().filter { it.source in prefs.sources.value })
+        everyone(app.contacts.people(), dao.recent().filter { it.source in prefs.sources.value && app.discord.state.value.shows(it) })
     }
 
     fun start(numbers: List<String>) = go { app.sms.open(numbers) }
@@ -241,6 +241,11 @@ class ParlorViewModel(application: Application) : AndroidViewModel(application) 
             app.startTexts()
             ParlorListenerService.rescan()
         }
+    }
+
+    fun setOnlyServer(on: Boolean) {
+        app.discord.setOnly(on)
+        if (!on) ParlorListenerService.rescan()
     }
 
     fun permissionsChanged() {

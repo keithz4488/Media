@@ -194,7 +194,7 @@ class MainActivity : ComponentActivity() {
                     pickHistory = { launch { pickHistory.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/json", "application/octet-stream")) } },
                     discord = DiscordActions(
                         connect = { vm.discord.connect(it) }, disconnect = { vm.discord.disconnect() }, check = { vm.discord.check() },
-                        choose = { vm.discord.choose(it) }, setRoom = { id, on -> vm.discord.setRoom(id, on) },
+                        choose = { vm.discord.choose(it) }, setRoom = { id, on -> vm.discord.setRoom(id, on) }, setRooms = { vm.discord.setRooms(it) }, setOnly = vm::setOnlyServer,
                         open = { launch { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(it))) } },
                     ),
                     dismissHistory = { vm.history.dismiss() },
