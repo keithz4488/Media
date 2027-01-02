@@ -43,6 +43,17 @@ class SmsSync(
                     refreshNames()
                     namesChecked = true
                 }
+                if (firstTime) prefs.mediaFilledIn = true
+                else if (!prefs.mediaFilledIn) {
+                    // Once only, even if it fails: the messages themselves are all there without it.
+                    try {
+                        fillInMedia()
+                    } catch (e: Exception) {
+                        if (e is kotlinx.coroutines.CancellationException) throw e
+                        Log.w("Parlor", "Could not look for older videos", e)
+                    }
+                    prefs.mediaFilledIn = true
+                }
                 val recipients = lazy { loadRecipients() }
                 val (lastSms, lastMms, complete) = store.transaction {
                     val sms = importSms(recipients)
@@ -128,8 +139,8 @@ class SmsSync(
                 highest = maxOf(highest, id)
                 val at = c.getLong(2) * 1000 // MMS dates are in seconds
                 val mine = c.getInt(3) != Telephony.Mms.MESSAGE_BOX_INBOX
-                val (text, image) = readParts(id)
-                if (text.isBlank() && image == null) {
+                val (text, parts) = readParts(id)
+                if (text.isBlank() && parts.isEmpty()) {
                     if (System.currentTimeMillis() - at < 60_000) stillArriving = minOf(stillArriving, id)
                     continue
                 }
@@ -143,7 +154,8 @@ class SmsSync(
                         at = at,
                         fromMe = mine,
                         delivery = if (mine) Delivery.SENT else Delivery.RECEIVED,
-                        attachment = image,
+                        attachment = parts.picture(),
+                        media = parts.more(),
                         providerKey = "mms:$id",
                     ),
                 )
@@ -154,24 +166,44 @@ class SmsSync(
         return (if (complete) highest else minOf(highest, stillArriving - 1)) to complete
     }
 
-    private fun readParts(id: Long): Pair<String, String?> {
+    private fun readParts(id: Long): Pair<String, List<Part>> {
         val text = StringBuilder()
-        var image: String? = null
-        context.contentResolver.query(
-            Uri.parse("content://mms/part"), arrayOf("_id", "ct", "text"), "mid = ?", arrayOf("$id"), null,
-        )?.use { c ->
+        val parts = mutableListOf<Part>()
+        context.contentResolver.query(PARTS, arrayOf("_id", "ct", "text"), "mid = ?", arrayOf("$id"), null)?.use { c ->
             while (c.moveToNext()) {
-                val type = c.getString(1).orEmpty()
-                if (type == "text/plain") {
-                    c.getString(2)?.takeIf { it.isNotBlank() }?.let { text.append(if (text.isEmpty()) it else "\n$it") }
-                } else if (type.startsWith("image/") && image == null) {
-                    image = "content://mms/part/${c.getLong(0)}"
-                } else if (type.startsWith("video/") || type.startsWith("audio/")) {
-                    text.append(if (text.isEmpty()) "" else "\n").append(if (type.startsWith("video/")) "[Video]" else "[Audio]")
-                }
+                val type = typeOf(c.getString(1))
+                if (type == "text/plain") c.getString(2)?.takeIf { it.isNotBlank() }?.let { text.append(if (text.isEmpty()) it else "\n$it") }
+                else if (type != null) parts += Part(type, "$PARTS/${c.getLong(0)}")
             }
         }
-        return text.toString() to image
+        return text.toString() to parts
+    }
+
+    /** Null for the running order, which is not something to show. */
+    private fun typeOf(ct: String?) = ct.orEmpty().substringBefore(';').trim().lowercase().takeIf { '/' in it && ' ' !in it && it != "application/smil" }
+
+    private fun List<Part>.picture() = firstOrNull { it.isImage }?.uri
+
+    /** One picture is said by the attachment alone. */
+    private fun List<Part>.more() = takeUnless { it.size == 1 && it[0].isImage }?.packed()
+
+    /** Earlier versions kept the first picture and the words "[Video]" or "[Audio]". One pass over the phone's list of parts mends that. */
+    private suspend fun fillInMedia() {
+        val found = LinkedHashMap<Long, MutableList<Part>>()
+        context.contentResolver.query(PARTS, arrayOf("_id", "mid", "ct"), "ct NOT LIKE 'text/plain%' AND ct != 'application/smil'", null, null)?.use { c ->
+            while (c.moveToNext()) typeOf(c.getString(2))?.let { found.getOrPut(c.getLong(1)) { mutableListOf() } += Part(it, "$PARTS/${c.getLong(0)}") }
+        }
+        store.transaction {
+            val chats = mutableSetOf<String>()
+            for ((id, parts) in found) {
+                val media = parts.more() ?: continue
+                val m = dao.byProviderKey("mms:$id")?.takeIf { !it.hidden && it.media == null } ?: continue
+                val stand = listOfNotNull("[Video]".takeIf { parts.any(Part::isVideo) }, "[Audio]".takeIf { parts.any { it.type.startsWith("audio/") } })
+                dao.update(m.copy(text = m.text.lines().filter { it !in stand }.joinToString("\n"), media = media))
+                chats += m.conversationId
+            }
+            for (id in chats) store.refreshLast(id)
+        }
     }
 
     /** 137 is the PDU header for "From". */
@@ -235,5 +267,6 @@ class SmsSync(
 
     private companion object {
         const val IMPORT_LIMIT = 4000
+        val PARTS: Uri = Uri.parse("content://mms/part")
     }
 }

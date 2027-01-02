@@ -12,7 +12,7 @@ object Replies {
     private val space = Regex("\\s+")
 
     fun write(text: String, to: Message): String {
-        val words = body(to.text).replace(space, " ").trim().ifEmpty { PHOTO }
+        val words = body(to.text).replace(space, " ").trim().ifEmpty { to.label }
         return "> ${if (words.length <= ROOM) words else words.take(ROOM - 1).trimEnd() + "\u2026"}\n${text.trim()}"
     }
 
@@ -29,7 +29,7 @@ object Replies {
     /** The message [reply], sitting at [from] in [messages], answers. Newest first. */
     fun target(reply: Reply, messages: List<Message>, from: Int): Message? = (from + 1 until messages.size).map { messages[it] }.firstOrNull { m ->
         val words = body(m.text).replace(space, " ").trim()
-        if (words.isEmpty()) m.attachment != null && reply.quote == PHOTO
+        if (words.isEmpty()) (reply.quote == m.label && m.parts.isNotEmpty()) || (m.attachment != null && reply.quote == PHOTO)
         else words == reply.quote || (reply.quote.endsWith("\u2026") && reply.quote.length > 8 && words.startsWith(reply.quote.dropLast(1).trimEnd()))
     }
 

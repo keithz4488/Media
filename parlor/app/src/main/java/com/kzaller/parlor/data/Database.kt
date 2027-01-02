@@ -73,6 +73,20 @@ data class Message(
     @ColumnInfo(defaultValue = "0") val hidden: Boolean = false,
     /** Set when this is only an emoji you hung on another message: that message's id. */
     val reactsTo: Long? = null,
+    /** Everything in the message besides words, when there is more to it than the one picture in [attachment]. See [parts]. */
+    val media: String? = null,
+)
+
+enum class Stage { WAITING, SENDING, /** Its time came and it could not go. */ MISSED, /** Textris was stopped halfway, so it may have gone. */ UNSURE }
+
+/** Written now, to go out around [at]. */
+@Entity(tableName = "scheduled")
+data class Scheduled(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val conversationId: String,
+    val text: String,
+    val at: Long,
+    val stage: Stage = Stage.WAITING,
 )
 
 data class InboxRow(
@@ -222,7 +236,7 @@ interface ParlorDao {
     @Query("SELECT * FROM messages WHERE conversationId = :id AND hidden = 0 AND text LIKE :pattern ESCAPE '\\' ORDER BY at DESC, id DESC LIMIT 200")
     suspend fun find(id: String, pattern: String): List<Message>
 
-    @Query("SELECT * FROM messages WHERE conversationId = :id AND hidden = 0 AND attachment IS NOT NULL ORDER BY at DESC, id DESC LIMIT 500")
+    @Query("SELECT * FROM messages WHERE conversationId = :id AND hidden = 0 AND (attachment IS NOT NULL OR media LIKE '%video/%') ORDER BY at DESC, id DESC LIMIT 500")
     suspend fun pictures(id: String): List<Message>
 
     @Query("SELECT COUNT(*) FROM messages WHERE conversationId = :id AND hidden = 0 AND at >= :at")
@@ -248,18 +262,58 @@ interface ParlorDao {
     suspend fun hideAll(id: String)
 
     /** Empties deleted messages once their other copy, matched by its words, can no longer be on the way. */
-    @Query("UPDATE messages SET text = '', attachment = NULL, sender = NULL WHERE hidden = 1 AND at < :before")
+    @Query("UPDATE messages SET text = '', attachment = NULL, media = NULL, sender = NULL WHERE hidden = 1 AND at < :before")
     suspend fun wipeHidden(before: Long)
 
+    @Insert suspend fun insert(scheduled: Scheduled): Long
+
+    @Query("SELECT * FROM scheduled WHERE conversationId = :id ORDER BY at DESC, id DESC")
+    fun watchScheduled(id: String): Flow<List<Scheduled>>
+
+    @Query("SELECT * FROM scheduled WHERE id = :id")
+    suspend fun scheduled(id: Long): Scheduled?
+
+    @Query("SELECT * FROM scheduled WHERE stage = :stage AND at <= :by ORDER BY at, id")
+    suspend fun scheduled(stage: Stage, by: Long): List<Scheduled>
+
+    @Query("SELECT MIN(at) FROM scheduled WHERE stage = 'WAITING'")
+    suspend fun nextScheduled(): Long?
+
+    /** Returns 1 to only one caller, and only if nothing was changed since it was read: what keeps a message from going out twice. */
+    @Query("UPDATE scheduled SET stage = :to WHERE id = :id AND stage = :from AND text = :text AND at = :at")
+    suspend fun claim(id: Long, text: String, at: Long, from: Stage, to: Stage): Int
+
+    @Query("UPDATE scheduled SET text = :text, at = :at, stage = 'WAITING' WHERE id = :id AND stage != 'SENDING'")
+    suspend fun reschedule(id: Long, text: String, at: Long): Int
+
+    @Query("DELETE FROM scheduled WHERE id = :id AND stage != 'SENDING'")
+    suspend fun unschedule(id: Long): Int
+
+    @Query("DELETE FROM scheduled WHERE id = :id")
+    suspend fun deleteScheduled(id: Long)
+
+    @Query("UPDATE scheduled SET conversationId = :to WHERE conversationId = :from")
+    suspend fun moveScheduled(from: String, to: String)
+
+    @Query("DELETE FROM scheduled WHERE conversationId = :id")
+    suspend fun unscheduleAll(id: String)
+
+    @Query("DELETE FROM scheduled") suspend fun deleteScheduled()
     @Query("DELETE FROM messages") suspend fun deleteMessages()
     @Query("DELETE FROM conversations") suspend fun deleteConversations()
 }
 
-@Database(entities = [Conversation::class, Message::class], version = 3, exportSchema = false)
+@Database(entities = [Conversation::class, Message::class, Scheduled::class], version = 4, exportSchema = false)
 abstract class ParlorDatabase : RoomDatabase() {
     abstract fun dao(): ParlorDao
 
     companion object {
+        val TO_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE messages ADD COLUMN media TEXT")
+                db.execSQL("CREATE TABLE IF NOT EXISTS scheduled (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, conversationId TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL, stage TEXT NOT NULL)")
+            }
+        }
         val TO_3 = object : Migration(2, 3) {
             override fun migrate(db: SupportSQLiteDatabase) = db.execSQL("ALTER TABLE messages ADD COLUMN reactsTo INTEGER")
         }

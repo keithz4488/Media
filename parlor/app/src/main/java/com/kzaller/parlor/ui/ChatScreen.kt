@@ -69,7 +69,6 @@ import androidx.emoji2.emojipicker.EmojiPickerView
 import com.kzaller.parlor.data.Reaction
 import com.kzaller.parlor.data.Reactions
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -99,7 +98,6 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material3.Icon
@@ -141,6 +139,10 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.kzaller.parlor.data.Delivery
 import com.kzaller.parlor.data.Message
+import com.kzaller.parlor.data.Mic
+import com.kzaller.parlor.data.Part
+import com.kzaller.parlor.data.label
+import com.kzaller.parlor.data.parts
 import com.kzaller.parlor.data.Route
 import com.kzaller.parlor.data.Source
 import dev.chrisbanes.haze.HazeState
@@ -174,6 +176,11 @@ class ChatActions(
     val rename: (String?) -> Unit = {},
     /** Null when there is no number to call. */
     val call: (() -> Unit)? = null,
+    /** Opens a contact card or file in whichever app handles it. */
+    val openPart: (Part) -> Unit = {},
+    val mic: Mic? = null,
+    /** Null where messages cannot be scheduled. */
+    val later: LaterActions? = null,
 )
 
 private enum class Asking { PHOTOS, NAME, MUTE }
@@ -199,6 +206,7 @@ fun ChatScreen(state: ChatState, actions: ChatActions) {
     val firstNew = readUpTo?.let { at -> messages.lastOrNull { !it.fromMe && it.at > at }?.id }
     val scope = rememberCoroutineScope()
     BackHandler(search != null) { search = null }
+    StopListening()
     val haze = remember { HazeState() }
     val list = rememberLazyListState()
     val density = LocalDensity.current
@@ -218,7 +226,8 @@ fun ChatScreen(state: ChatState, actions: ChatActions) {
     LaunchedEffect(target, messages) {
         val i = messages.indexOfFirst { it.id == target }
         if (i < 0) return@LaunchedEffect
-        list.scrollToItem(i, -with(density) { 200.dp.roundToPx() })
+        // The scheduled messages come first.
+        list.scrollToItem(i + 1, -with(density) { 200.dp.roundToPx() })
         flash = target
         target = null
     }
@@ -244,6 +253,8 @@ fun ChatScreen(state: ChatState, actions: ChatActions) {
             Modifier.fillMaxSize().hazeSource(haze), state = list, reverseLayout = true,
             contentPadding = with(density) { PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = bottomPx.toDp() + 8.dp) },
         ) {
+            // Always there, if empty, so that a new message does not push what you are looking at.
+            item(key = "scheduled") { ScheduledList(state.scheduled, c.source, state.route, actions.later ?: LaterActions()) }
             itemsIndexed(messages, key = { _, m -> m.id }) { i, m ->
                 val older = messages.getOrNull(i + 1)
                 val newer = messages.getOrNull(i - 1)
@@ -272,7 +283,8 @@ fun ChatScreen(state: ChatState, actions: ChatActions) {
                         flash = m.id == flash,
                         onReply = { replyTo = m },
                         onQuote = quoted?.let { q -> { target = q.id } },
-                        onView = { viewing = m },
+                        onView = { viewing = it },
+                        onOpenPart = actions.openPart,
                         onForward = { forwarding = m },
                         onDelete = { deleting = m },
                     ) }
@@ -350,13 +362,13 @@ private fun together(a: Message, b: Message) = a.fromMe == b.fromMe && a.sender 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun Bubble(m: Message, source: Source, group: Boolean, joinsOlder: Boolean, joinsNewer: Boolean, reactions: List<Reaction>, onReact: ((String) -> Unit)?, onMore: () -> Unit, onRetry: () -> Unit, onOpen: () -> Unit,
-    flash: Boolean, onReply: () -> Unit, onQuote: (() -> Unit)?, onView: () -> Unit, onForward: () -> Unit, onDelete: () -> Unit,
+    flash: Boolean, onReply: () -> Unit, onQuote: (() -> Unit)?, onView: (Message) -> Unit, onOpenPart: (Part) -> Unit, onForward: () -> Unit, onDelete: () -> Unit,
 ) {
     var timed by remember { mutableStateOf(false) }
     var revealed by remember { mutableStateOf(false) }
     val reply = remember(m.text) { Replies.read(m.text) }
     val said = reply?.text ?: m.text
-    val big = m.attachment == null && reply == null && remember(m.text) { justEmoji(m.text) }
+    val big = m.parts.isEmpty() && reply == null && remember(m.text) { justEmoji(m.text) }
     val love = onReact?.takeIf { reactions.none { it.mine && it.emoji == HEART } }?.let { { it(HEART) } }
     var menu by remember { mutableStateOf(false) }
     var selecting by remember { mutableStateOf(false) }
@@ -382,11 +394,7 @@ private fun Bubble(m: Message, source: Source, group: Boolean, joinsOlder: Boole
                 reply.quote, if (m.fromMe) lamp.onBubble else room.ink, if (m.fromMe) lamp.onBubble else lamp.light,
                 Modifier.padding(start = 8.dp, end = 8.dp, top = 8.dp).then(if (onQuote != null) Modifier.clickable(onClickLabel = "Go to that message", onClick = onQuote) else Modifier),
             )
-            if (m.attachment != null) AsyncImage(
-                m.attachment, if (m.fromMe) "Photo you sent" else "Photo from ${m.sender ?: "them"}",
-                Modifier.widthIn(min = 160.dp, max = 300.dp).heightIn(min = 120.dp, max = 340.dp)
-                    .combinedClickable(onLongClickLabel = "Message options", onLongClick = { menu = true }, onDoubleClick = love, onClickLabel = "View photo", onClick = onView), contentScale = ContentScale.Crop,
-            )
+            MediaParts(m, if (m.fromMe) lamp.onBubble else room.ink, if (m.fromMe) lamp.onBubble else lamp.light, { menu = true }, love, onView, onOpenPart)
             if (m.text.isNotEmpty()) {
                 val words = @Composable {
                     Text(
@@ -522,22 +530,25 @@ private fun Composer(c: Conversation, route: Route, takes: (Attached) -> Boolean
     }
     val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { take(it) }
     val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { take(it) }
+    val voice = rememberVoice(actions.mic) { file = it }
+    var timing by remember { mutableStateOf(false) }
     val hint = if (route == Route.SMS) "Text message" else if (route == Route.MMS) "Group message" else "Reply in ${if (source == Source.TEXTS) "Messages" else source.label}"
     Column(Modifier.padding(6.dp)) {
         replyTo?.let { m ->
             Row(Modifier.fillMaxWidth().padding(start = 6.dp, top = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Quote(Replies.body(m.text).ifEmpty { "Photo" }, room.ink, lamp.light, Modifier.weight(1f), "Replying to ${if (m.fromMe) "yourself" else m.sender ?: c.name}")
+                Quote(Replies.body(m.text).ifEmpty { m.label }, room.ink, lamp.light, Modifier.weight(1f), "Replying to ${if (m.fromMe) "yourself" else m.sender ?: c.name}")
                 IconButton(doneReplying) { Icon(Icons.Rounded.Close, "Cancel reply") }
             }
         }
         file?.let { f ->
             Row(Modifier.fillMaxWidth().padding(start = 6.dp, top = 4.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (f.isImage) AsyncImage(File(f.path), null, Modifier.size(64.dp).clip(gameShape(2, 4.dp)), contentScale = ContentScale.Crop)
-                else Box(Modifier.size(64.dp).clip(gameShape(2, 4.dp)).background(room.raised), contentAlignment = Alignment.Center) {
+                else if (!f.isAudio) Box(Modifier.size(64.dp).clip(gameShape(2, 4.dp)).background(room.raised), contentAlignment = Alignment.Center) {
                     Icon(if (f.type.startsWith("video/")) Icons.Rounded.Movie else Icons.AutoMirrored.Rounded.InsertDriveFile, null, tint = lamp.light)
                 }
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                    Text(f.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (f.isAudio) AudioBar(Uri.fromFile(File(f.path)).toString(), room.ink, lamp.light)
+                    else Text(f.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
                         if (takes(f)) "Ready to send" else "Opens $app to finish sending",
                         style = MaterialTheme.typography.bodySmall, color = room.quiet,
@@ -550,7 +561,8 @@ private fun Composer(c: Conversation, route: Route, takes: (Attached) -> Boolean
             "Opens $app to finish sending", Modifier.padding(start = 12.dp, top = 6.dp), style = MaterialTheme.typography.bodySmall, color = room.quiet,
         )
         Row(verticalAlignment = Alignment.Bottom) {
-            Box {
+            if (voice?.recording == true) RecordingBar(voice, Modifier.weight(1f))
+            else Box {
                 IconButton({ menu = true }, Modifier.size(48.dp)) { Icon(Icons.Rounded.Add, "Add a photo or file", tint = lamp.light) }
                 DropdownMenu(menu, { menu = false }, shape = gameShape(3, 4.dp), containerColor = room.ground, border = BorderStroke(1.dp, room.line)) {
                     DropdownMenuItem({ Text("Photo, video or GIF") }, {
@@ -559,7 +571,7 @@ private fun Composer(c: Conversation, route: Route, takes: (Attached) -> Boolean
                     DropdownMenuItem({ Text("File") }, { menu = false; pickFile.launch(arrayOf("*/*")) }, leadingIcon = { Icon(Icons.Rounded.AttachFile, null) })
                 }
             }
-            Box(Modifier.weight(1f).heightIn(min = 48.dp).padding(start = 4.dp, end = 12.dp, top = 12.dp, bottom = 12.dp), contentAlignment = Alignment.CenterStart) {
+            if (voice?.recording != true) Box(Modifier.weight(1f).heightIn(min = 48.dp).padding(start = 4.dp, end = 12.dp, top = 12.dp, bottom = 12.dp), contentAlignment = Alignment.CenterStart) {
                 if (draft.text.isEmpty()) Text(hint, style = MaterialTheme.typography.bodyLarge, color = room.quiet, maxLines = 1)
                 BasicTextField(
                     draft,
@@ -574,17 +586,15 @@ private fun Composer(c: Conversation, route: Route, takes: (Attached) -> Boolean
                 )
             }
             val ready = draft.text.isNotBlank() || file != null
-            val fill by animateColorAsState(if (ready) lamp.bubble else room.line, label = "send")
-            Box(
-                Modifier.size(48.dp).clip(gameShape(2, 4.dp)).background(fill).clickable(ready, role = Role.Button) {
-                    val typed = draft.text.toString()
-                    val words = if (replyTo != null && typed.isNotBlank()) Replies.write(typed, replyTo) else typed
-                    val f = file
-                    if (f == null) actions.send(words) else actions.sendFile(words, f)
-                    draft.clearText(); file = null; doneReplying(); actions.draft("")
-                },
-                contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Rounded.ArrowUpward, "Send", tint = if (ready) lamp.onBubble else room.quiet) }
+            val compose = { val typed = draft.text.toString(); if (replyTo != null && typed.isNotBlank()) Replies.write(typed, replyTo) else typed }
+            val done = { draft.clearText(); file = null; doneReplying(); actions.draft("") }
+            val later = actions.later?.let { { if (file == null) timing = true else Toast.makeText(context, "Only words can be sent later, not files", Toast.LENGTH_SHORT).show() } }
+            SendButton(ready, lamp, voice, later) {
+                val f = file
+                if (f == null) actions.send(compose()) else actions.sendFile(compose(), f)
+                done()
+            }
+            if (timing) LaterSheet(source, route, { timing = false }) { at -> actions.later?.add?.invoke(compose(), at); done(); timing = false }
         }
     }
 }

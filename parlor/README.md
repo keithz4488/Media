@@ -58,6 +58,26 @@ here. Photos to texts always go out from here, shrunk to your carrier's limit. O
 attached, and you press send there. A GIF someone sends you shows up
 when their app puts it in the notification, and offers to open that app when it does not.
 
+Texts show everything that came with them: every picture, videos, recordings, contact cards and files. Other apps only
+ever put pictures in a notification.
+
+## Voice messages
+
+With nothing typed, Send is a microphone. Hold it while you talk, or tap to start and tap to stop, then listen before you
+send. In texts it goes out from here as AMR speech in a 3GPP file, which phones of every kind play, for as long as your
+carrier's size limit allows. For other apps it is clearer AAC, and that app opens to send it.
+
+## Sending later
+
+Hold Send to pick a time. What is waiting shows outlined at the end of the chat; tap it to change, cancel or send it.
+
+- The time is approximate. Textris uses alarms that need no special permission: usually within ten minutes, up to an hour
+  while the phone lies unused.
+- Messenger, Discord and Teams can only be answered while their last notification is still there. If it is gone, nothing
+  is sent, the message stays in the chat marked "Not sent", and Textris notifies you.
+- A message more than two hours late, because the phone was off, is not sent without asking you.
+- Nothing is sent twice. If Textris is stopped in the middle of sending, it says so and leaves the choice to you.
+
 ## Replies and the rest
 
 Swipe a message to answer it. Like a reaction, a true reply belongs to the app that owns the chat, so it goes out as
@@ -87,7 +107,8 @@ Settings > Apps > Textris > three dots > **Allow restricted settings**, then try
 - [Haze](https://github.com/chrisbanes/haze) by Chris Banes, the glass blur (Apache 2.0)
 - [swipe](https://github.com/saket/swipe) and [Telephoto](https://github.com/saket/telephoto) by Saket Narayan, swiping to reply and zooming photos (Apache 2.0)
 - [android-smsmms](https://github.com/klinker41/android-smsmms) by Jacob Klinker, packing group texts and pictures (Apache 2.0)
-- [Coil](https://github.com/coil-kt/coil), image loading (Apache 2.0)
+- [Coil](https://github.com/coil-kt/coil), image loading and video thumbnails (Apache 2.0)
+- [Media3 ExoPlayer](https://github.com/androidx/media), playing videos and recordings (Apache 2.0)
 - [Retro Grid](https://magicui.design/docs/components/retro-grid) from Magic UI, redrawn for Compose (MIT)
 - [Pixelarticons](https://github.com/halfmage/pixelarticons) by Gerrit Halfmann, the sprites (MIT)
 - [Tabler Icons](https://github.com/tabler/tabler-icons) by Paweł Kuna, the bubble in the app icon and the theme pictures (MIT)

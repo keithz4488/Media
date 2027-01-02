@@ -60,6 +60,11 @@ class Prefs(context: Context) {
     fun me(source: Source): String? = store.getString("me.${source.name}", null)
     fun setMe(source: Source, who: String) = store.edit { putString("me.${source.name}", who) }
 
+    /** Whether texts copied before Textris could show videos and the like have been looked through for them. */
+    var mediaFilledIn: Boolean
+        get() = store.getBoolean("mediaFilledIn", false)
+        set(v) = store.edit { putBoolean("mediaFilledIn", v) }
+
     /** Highest rows already copied from the phone's SMS and MMS stores; -1 before the first import. */
     var lastSmsId: Long
         get() = store.getLong("lastSmsId", -1)

@@ -55,19 +55,21 @@ import com.kzaller.parlor.data.Conversation
 import com.kzaller.parlor.data.Message
 import com.kzaller.parlor.data.Replies
 import com.kzaller.parlor.data.name
+import com.kzaller.parlor.data.parts
 import me.saket.telephoto.zoomable.coil.ZoomableAsyncImage
 
-/** One picture, the whole screen. Pinch or double-tap to zoom. */
+/** One picture or video, the whole screen. Pinch or double-tap a picture to zoom. */
 @Composable
 internal fun Viewer(m: Message, onClose: () -> Unit, onSave: () -> Unit, onShare: () -> Unit) {
     Dialog(onClose, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
-            ZoomableAsyncImage(m.attachment, if (m.fromMe) "Photo you sent" else "Photo from ${m.sender ?: "them"}", Modifier.fillMaxSize())
+            if (m.parts.first().isVideo) Film(m.attachment!!, Modifier.fillMaxSize().safeDrawingPadding())
+            else ZoomableAsyncImage(m.attachment, if (m.fromMe) "Photo you sent" else "Photo from ${m.sender ?: "them"}", Modifier.fillMaxSize())
             Row(Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.45f)).safeDrawingPadding().padding(6.dp)) {
-                IconButton(onClose) { Icon(Icons.Rounded.Close, "Close photo", tint = Color.White) }
+                IconButton(onClose) { Icon(Icons.Rounded.Close, "Close", tint = Color.White) }
                 Box(Modifier.weight(1f))
                 if (Build.VERSION.SDK_INT >= 29) IconButton(onSave) { Icon(Icons.Rounded.Download, "Save to gallery", tint = Color.White) }
-                IconButton(onShare) { Icon(Icons.Rounded.Share, "Share photo", tint = Color.White) }
+                IconButton(onShare) { Icon(Icons.Rounded.Share, "Share", tint = Color.White) }
             }
         }
     }
@@ -87,7 +89,7 @@ internal fun Gallery(load: suspend () -> List<Message>, onClose: () -> Unit, onO
             GridCells.Adaptive(104.dp), Modifier.navigationBarsPadding().padding(horizontal = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            items(found, key = { it.id }) { m ->
+            items(found, key = { "${it.id} ${it.attachment}" }) { m ->
                 AsyncImage(
                     m.attachment, "Photo from ${if (m.fromMe) "you" else m.sender ?: "them"}, ${dayName(m.at)}",
                     Modifier.aspectRatio(1f).clip(gameShape(2, 4.dp)).background(room.raised).clickable(role = Role.Button) { onOpen(m) }, contentScale = ContentScale.Crop,
