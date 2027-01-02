@@ -1,5 +1,9 @@
 package com.kzaller.parlor.ui
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.draw.drawWithContent
 import com.kzaller.parlor.data.name
 import android.app.Activity
 import android.content.Context
@@ -81,7 +85,7 @@ fun Banded(band: Band, sunAt: Float = 0.59f, header: @Composable ColumnScope.() 
     Column(Modifier.fillMaxSize().background(band.fill)) {
         CompositionLocalProvider(LocalContentColor provides band.ink) {
             Box(Modifier.fillMaxWidth()) {
-                BandArt(band, Modifier.matchParentSize(), sunAt)
+                BandArt(band, Modifier.matchParentSize().runsOn(40.dp), sunAt)
                 Column(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)), content = header)
             }
         }
@@ -89,6 +93,16 @@ fun Banded(band: Band, sunAt: Float = 0.59f, header: @Composable ColumnScope.() 
             Modifier.fillMaxWidth().weight(1f).clip(gameShape(5, 5, 0, 0, 4.dp)).background(room.ground),
             content = sheet,
         )
+    }
+}
+
+/** Carries the lowest line of a picture on down, to show behind the corners of the sheet below it. */
+private fun Modifier.runsOn(more: Dp) = drawWithContent {
+    drawContent()
+    val edge = size.height - 2f
+    clipRect(0f, size.height - 1f, size.width, size.height + more.toPx()) {
+        // Anything from that line, drawn very tall.
+        scale(1f, 2f * more.toPx(), Offset(0f, edge)) { this@drawWithContent.drawContent() }
     }
 }
 
