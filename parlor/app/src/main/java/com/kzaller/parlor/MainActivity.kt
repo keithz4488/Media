@@ -15,7 +15,6 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.provider.ContactsContract.CommonDataKinds.Phone
 import android.provider.Settings
 import android.provider.Telephony
 import android.widget.Toast
@@ -44,6 +43,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -54,6 +54,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.IntentCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kzaller.parlor.data.Conversation
@@ -64,9 +65,12 @@ import com.kzaller.parlor.notify.ParlorListenerService
 import com.kzaller.parlor.ui.ChatActions
 import com.kzaller.parlor.ui.ChatScreen
 import com.kzaller.parlor.ui.ChatState
+import com.kzaller.parlor.ui.Composing
 import com.kzaller.parlor.ui.InboxActions
 import com.kzaller.parlor.ui.InboxScreen
 import com.kzaller.parlor.ui.LocalRoom
+import com.kzaller.parlor.ui.NewMessageActions
+import com.kzaller.parlor.ui.NewMessageScreen
 import com.kzaller.parlor.ui.ParlorTheme
 import com.kzaller.parlor.ui.ParlorViewModel
 import com.kzaller.parlor.ui.SetupActions
@@ -79,7 +83,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        openFrom(intent)
+        // A share is for once: not again after Android has restarted us.
+        if (savedInstanceState == null || intent.action != Intent.ACTION_SEND) openFrom(intent)
         setContent {
             val theme by vm.prefs.theme.collectAsStateWithLifecycle()
             ParlorTheme(theme = theme) { Root() }
@@ -93,10 +98,24 @@ class MainActivity : ComponentActivity() {
 
     /** From one of our own alerts. Used once, so turning the phone does not open it again. */
     private fun openFrom(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_SEND) return takeShare(intent)
         val chat = intent?.getStringExtra(Alerts.CHAT) ?: return
         intent.removeExtra(Alerts.CHAT)
         settings = false
         vm.open(chat)
+    }
+
+    /** Something shared from another app: pick who gets it. */
+    private fun takeShare(intent: Intent) {
+        // Reopened from the recent apps list, which repeats the whole intent.
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        // Only from the other app's own provider. A plain path could name one of our private files.
+        val file = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.takeIf { it.scheme == "content" }
+        val text = (intent.getCharSequenceExtra(Intent.EXTRA_TEXT) ?: intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT))?.toString().orEmpty()
+        intent.action = Intent.ACTION_MAIN
+        if (file == null && text.isBlank()) return
+        settings = false
+        vm.compose(text, file)
     }
 
     private var settings by mutableStateOf(false)
@@ -133,9 +152,6 @@ class MainActivity : ComponentActivity() {
             else if (Build.VERSION.SDK_INT < 33 || !shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) openAlertSettings()
         }
         val pickHistory = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { vm.importHistory(it) }
-        val pickNumber = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-            result.data?.data?.let(::numberFrom)?.let(vm::startText)
-        }
 
         if (!onboarded || settings) {
             BackHandler(settings) { settings = false }
@@ -172,10 +188,18 @@ class MainActivity : ComponentActivity() {
             favorite = { id, on -> vm.setPinned(id, on) }, archive = { id, on -> vm.setArchived(id, on) },
             markRead = { vm.markRead(it) }, markUnread = { vm.markUnread(it) }, mute = { id, until -> vm.mute(id, until) },
             delete = { vm.deleteChat(it) }, settings = { settings = true },
-            newText = if (texts && Source.TEXTS in sources) ({
-                launch { pickNumber.launch(Intent(Intent.ACTION_PICK, Phone.CONTENT_URI)) }
-            }) else null,
+            newText = if (texts && Source.TEXTS in sources) ({ vm.compose() }) else null,
         )
+        val composing by vm.composing.collectAsStateWithLifecycle()
+        // Stays up until the chosen chat is ready to take its place.
+        val ready = chat?.takeIf { it.conversation.id == openId }
+        LaunchedEffect(ready?.conversation?.id) { if (ready != null) vm.doneComposing() }
+        val newMessage = @Composable { c: Composing ->
+            NewMessageScreen(c.shared, NewMessageActions(
+                back = vm::doneComposing, load = vm::everyone, chat = vm::startIn,
+                start = if (texts && Source.TEXTS in sources) ({ vm.start(it) }) else null,
+            ))
+        }
         // Keeps your tab and place in the list while a chat is open, and when the phone folds.
         val kept = rememberSaveableStateHolder()
         BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -187,15 +211,17 @@ class MainActivity : ComponentActivity() {
                     kept.SaveableStateProvider("inbox") { InboxScreen(inbox, inboxActions, openId) }
                 }
                 Box(Modifier.weight(1f).fillMaxHeight()) {
-                    chat?.let { Chat(it, sideBySide = true) } ?: Box(Modifier.fillMaxSize().background(LocalRoom.current.raised), contentAlignment = Alignment.Center) {
+                    val new = composing.takeIf { ready == null }
+                    if (new != null) kept.SaveableStateProvider("new ${new.id}") { newMessage(new) }
+                    else chat?.let { Chat(it, sideBySide = true) } ?: Box(Modifier.fillMaxSize().background(LocalRoom.current.raised), contentAlignment = Alignment.Center) {
                         Text("Pick a chat", style = MaterialTheme.typography.headlineSmall, color = LocalRoom.current.quiet)
                     }
                 }
             } else {
                 // Keeps drawing the chat while it slides away, after it has been closed.
-                val shown = chat?.takeIf { it.conversation.id == openId }
+                val shown: Any? = ready ?: composing
                 AnimatedContent(
-                    shown, contentKey = { it?.conversation?.id }, label = "chat",
+                    shown, contentKey = { (it as? ChatState)?.conversation?.id ?: (it as? Composing)?.id }, label = "chat",
                     transitionSpec = {
                         val move = spring<androidx.compose.ui.unit.IntOffset>(0.9f, Spring.StiffnessMediumLow)
                         if (targetState != null) (slideInHorizontally(move) { it } togetherWith slideOutHorizontally(move) { -it / 4 } + fadeOut())
@@ -203,10 +229,13 @@ class MainActivity : ComponentActivity() {
                             .apply { targetContentZIndex = -1f }
                     },
                 ) { state ->
-                    if (state == null) kept.SaveableStateProvider("inbox") { InboxScreen(inbox, inboxActions) }
-                    else {
-                        BackHandler { vm.open(null) }
-                        Chat(state, sideBySide = false)
+                    when (state) {
+                        is Composing -> kept.SaveableStateProvider("new ${state.id}") { newMessage(state) }
+                        is ChatState -> {
+                            BackHandler { vm.open(null) }
+                            Chat(state, sideBySide = false)
+                        }
+                        else -> kept.SaveableStateProvider("inbox") { InboxScreen(inbox, inboxActions) }
                     }
                 }
             }
@@ -310,8 +339,4 @@ class MainActivity : ComponentActivity() {
             Toast.makeText(this, "That app is not on this phone", Toast.LENGTH_SHORT).show()
         }
     }
-
-    private fun numberFrom(uri: Uri): String? = runCatching {
-        contentResolver.query(uri, arrayOf(Phone.NUMBER), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
-    }.getOrNull()
 }

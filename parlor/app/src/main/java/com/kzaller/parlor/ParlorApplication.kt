@@ -87,6 +87,7 @@ class ParlorApplication : Application(), ImageLoaderFactory {
         store.clear()
         notifications.clear()
         files.clear()
+        prefs.forgetStarted()
         prefs.lastSmsId = -1
         prefs.lastMmsId = -1
         startTexts()

@@ -20,7 +20,7 @@ What follows from that:
 - Chats from apps other than texts start empty and fill up as notifications arrive, or from an export (below).
 - Muted chats, and messages you read in the original app before it notifies you, do not appear.
 - What you write in the original apps usually does not appear here.
-- You cannot start a new Messenger, Discord or Teams chat from here, only answer one. After a
+- You can start new texts and group texts here, but a Messenger, Discord or Teams chat can only be answered. After a
   restart, an old chat can be answered again once its next message arrives.
 - RCS groups can only be answered through their notification, because the phone does not list who is in them.
 - Where Textris cannot send by itself, the message box opens the other app with your words ready to go.
@@ -39,6 +39,12 @@ Settings > Older messages reads, entirely on the phone, zipped or not:
 | [DiscordChatExporter](https://github.com/Tyrrrz/DiscordChatExporter) JSON | Both sides, but using that tool on your account is against Discord's terms |
 
 Photos in exports show as `[Photo]`. Importing a file twice adds nothing twice.
+
+## New messages
+
+The pencil starts a text: pick someone, type a number, or choose **New group text** (or hold a name) to gather several.
+It finds the thread you already have with exactly those people. Sharing words or a picture from another app into
+Textris asks who it is for, in any chat, and leaves it in the message box for you to send.
 
 ## Themes
 

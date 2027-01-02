@@ -60,6 +60,11 @@ class Prefs(context: Context) {
     fun me(source: Source): String? = store.getString("me.${source.name}", null)
     fun setMe(source: Source, who: String) = store.edit { putString("me.${source.name}", who) }
 
+    /** Who a group started here is for, in case the phone forgets a thread nobody has written in yet. */
+    fun startedWith(threadId: Long): List<String> = store.getString("started.$threadId", null)?.split(' ').orEmpty()
+    fun setStartedWith(threadId: Long, people: List<String>) = store.edit { putString("started.$threadId", people.joinToString(" ")) }
+    fun forgetStarted() = store.edit { store.all.keys.filter { it.startsWith("started.") }.forEach { remove(it) } }
+
     /** Highest rows already copied from the phone's SMS and MMS stores; -1 before the first import. */
     var lastSmsId: Long
         get() = store.getLong("lastSmsId", -1)
