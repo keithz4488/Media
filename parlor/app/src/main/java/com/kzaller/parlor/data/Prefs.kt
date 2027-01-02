@@ -49,6 +49,23 @@ class Prefs(context: Context) {
         _hideOriginals.value = on
     }
 
+    private val _extras = MutableStateFlow(store.getBoolean("extras", true))
+    /** Confetti and the other playful animations. */
+    val extras: StateFlow<Boolean> = _extras
+    fun setExtras(on: Boolean) {
+        store.edit { putBoolean("extras", on) }
+        _extras.value = on
+    }
+
+    private val _best = MutableStateFlow(store.getInt("best", 0))
+    /** The hidden game's high score. */
+    val best: StateFlow<Int> = _best
+    fun scored(points: Int) {
+        if (points <= _best.value) return
+        store.edit { putInt("best", points) }
+        _best.value = points
+    }
+
     private val _theme = MutableStateFlow(GameTheme.entries.firstOrNull { it.name == store.getString("theme", null) } ?: GameTheme.VAPOR)
     val theme: StateFlow<GameTheme> = _theme
     fun setTheme(theme: GameTheme) {

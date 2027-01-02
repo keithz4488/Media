@@ -1,7 +1,7 @@
 package com.kzaller.parlor.data
 
 const val UNNAMED_GROUP = "Group chat"
-private const val NAMED_BY_SENDERS = "Group with "
+const val NAMED_BY_SENDERS = "Group with "
 
 /**
  * Google Messages files RCS group chats in the phone's store under a made-up "number": a long code, sometimes

@@ -124,7 +124,7 @@ private val Bubble = listOf("IIIIOO", "STTTOO", "SSTZQQ", "USZZQQ", "UUZ...", "U
 /** In the order they land. */
 private val Pieces = listOf('U' to 1, 'Z' to 4, 'S' to 2, 'Q' to 5, 'T' to 3, 'O' to 1, 'I' to 0)
 
-private fun DrawScope.block(x: Float, y: Float, cell: Float, color: Color) {
+internal fun DrawScope.block(x: Float, y: Float, cell: Float, color: Color) {
     val s = cell * 0.94f
     val edge = cell * 0.15f
     drawRect(color, Offset(x, y), Size(s, s))
@@ -199,7 +199,7 @@ fun LineClear(onDone: () -> Unit, modifier: Modifier = Modifier) {
     }
 }
 
-private fun DrawScope.muncher(at: Offset, r: Float, open: Boolean, color: Color) =
+internal fun DrawScope.muncher(at: Offset, r: Float, open: Boolean, color: Color) =
     drawArc(color, if (open) 38f else 8f, if (open) 284f else 344f, true, Offset(at.x - r, at.y - r), Size(r * 2, r * 2))
 
 /** What is going on behind the title. Kept faint where words sit on top of it. */

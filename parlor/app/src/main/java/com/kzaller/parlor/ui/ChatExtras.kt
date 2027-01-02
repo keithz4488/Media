@@ -188,11 +188,11 @@ internal fun NameDialog(c: Conversation, onClose: () -> Unit, onName: (String?) 
     var name by remember { mutableStateOf(c.name) }
     AlertDialog(
         onClose, { TextButton({ onName(name.takeIf { it.isNotBlank() && it.trim() != c.title }); onClose() }) { Text("Save") } },
-        dismissButton = { TextButton(onClose) { Text("Cancel") } }, title = { Text("Nickname") },
+        dismissButton = { TextButton(onClose) { Text("Cancel") } }, title = { Text(if (c.isGroup) "Rename group" else "Nickname") },
         text = {
             Column {
-                OutlinedTextField(name, { name = it }, singleLine = true)
-                Text("Only you see this. Leave it empty to go back to ${c.title}.", Modifier.padding(top = 10.dp), style = MaterialTheme.typography.bodySmall, color = LocalRoom.current.quiet)
+                OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), singleLine = true)
+                Text("Only you see this. Clear it to go back to ${c.title}.", Modifier.padding(top = 10.dp), style = MaterialTheme.typography.bodySmall, color = LocalRoom.current.quiet)
             }
         },
     )

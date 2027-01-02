@@ -55,6 +55,8 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.kzaller.parlor.R
 import com.kzaller.parlor.data.Conversation
+import com.kzaller.parlor.data.NAMED_BY_SENDERS
+import com.kzaller.parlor.data.UNNAMED_GROUP
 import com.kzaller.parlor.data.Source
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
@@ -160,7 +162,8 @@ fun Avatar(c: Conversation, size: Dp, modifier: Modifier = Modifier, badge: Bool
 
 /** Null when a name has no letters to show, such as a bare phone number. */
 internal fun initials(title: String): String? {
-    val words = title.split(' ', ',').filter { it.firstOrNull()?.isLetter() == true }
+    if (title == UNNAMED_GROUP) return null
+    val words = title.removePrefix(NAMED_BY_SENDERS).split(' ', ',').filter { it.firstOrNull()?.isLetter() == true }
     return when (words.size) {
         0 -> null
         1 -> words[0].take(1)

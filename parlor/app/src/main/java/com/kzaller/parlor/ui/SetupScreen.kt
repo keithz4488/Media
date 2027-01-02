@@ -78,6 +78,7 @@ data class SetupState(
     val alerts: Boolean = true,
     val hideOriginals: Boolean = false,
     val history: ImportState = ImportState.Idle,
+    val extras: Boolean = true,
 )
 
 class SetupActions(
@@ -92,6 +93,7 @@ class SetupActions(
     val allowAlerts: () -> Unit = {},
     val setAlerts: (Boolean) -> Unit = {},
     val setHideOriginals: (Boolean) -> Unit = {},
+    val setExtras: (Boolean) -> Unit = {},
     val pickHistory: () -> Unit = {},
     val dismissHistory: () -> Unit = {},
 )
@@ -170,6 +172,8 @@ fun SetupScreen(state: SetupState, actions: SetupActions) {
                         "Clear the original notification", "When you read a chat here. Replying may stop working sooner for cleared chats.",
                         state.clearOriginals, null, actions.setClearOriginals,
                     )
+                    Section("Fun")
+                    Toggle("Playful extras", "Confetti for certain words, hopping letters and a few secrets.", state.extras, null, actions.setExtras)
                     Section("Storage")
                     Text(
                         "Clear saved messages",

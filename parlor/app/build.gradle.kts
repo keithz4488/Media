@@ -91,6 +91,7 @@ dependencies {
     // Only its message packing is used, so its networking dependencies stay out.
     implementation(libs.mms) { isTransitive = false }
     implementation(libs.swipe)
+    implementation(libs.konfetti)
     implementation(libs.telephoto)
     implementation(libs.androidx.emoji2.emojipicker)
 

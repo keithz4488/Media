@@ -1,5 +1,12 @@
 package com.kzaller.parlor.ui
 
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.Animatable
 import android.Manifest
 import android.content.Context
 import android.os.SystemClock
@@ -147,6 +154,15 @@ private const val HOLD_MS = 450L
 internal fun SendButton(ready: Boolean, lamp: Lamp, voice: Voice?, onLater: (() -> Unit)?, onSend: () -> Unit) {
     val room = LocalRoom.current
     val recording = voice?.recording == true
+    // Takes off with the message, and the next one comes up from below.
+    val fly = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    val playful = playful()
+    val send = {
+        onSend()
+        if (playful) scope.launch { fly.animateTo(-1f, tween(160)); fly.snapTo(1f); fly.animateTo(0f, spring(0.6f, Spring.StiffnessMedium)) }
+        Unit
+    }
     val fill by animateColorAsState(if (recording) room.danger else if (ready) lamp.bubble else room.line, label = "send")
     val act = when {
         voice != null && (recording || !ready) -> Modifier.pointerInput(voice) {
@@ -162,12 +178,12 @@ internal fun SendButton(ready: Boolean, lamp: Lamp, voice: Voice?, onLater: (() 
                 if (stopping || at - down.uptimeMillis > HOLD_MS) voice.finish()
             }
         }.semantics { role = Role.Button; onClick { if (voice.recording) voice.finish() else voice.begin(); true } }
-        ready && onLater != null -> Modifier.combinedClickable(role = Role.Button, onLongClickLabel = "Send later", onLongClick = onLater, onClick = onSend)
-        else -> Modifier.clickable(ready, role = Role.Button, onClick = onSend)
+        ready && onLater != null -> Modifier.combinedClickable(role = Role.Button, onLongClickLabel = "Send later", onLongClick = onLater, onClick = send)
+        else -> Modifier.clickable(ready, role = Role.Button, onClick = send)
     }
     Box(Modifier.size(48.dp).clip(gameShape(2, 4.dp)).background(fill).then(act), contentAlignment = Alignment.Center) {
         if (recording) Icon(Icons.Rounded.Stop, "Stop recording", tint = room.ground)
         else if (!ready && voice != null) Icon(Icons.Rounded.Mic, "Record a voice message", tint = lamp.light)
-        else Icon(Icons.Rounded.ArrowUpward, "Send", tint = if (ready) lamp.onBubble else room.quiet)
+        else Icon(Icons.Rounded.ArrowUpward, "Send", Modifier.graphicsLayer { translationY = fly.value * size.height * 2 }, tint = if (ready) lamp.onBubble else room.quiet)
     }
 }

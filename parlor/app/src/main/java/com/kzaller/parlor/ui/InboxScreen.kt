@@ -74,6 +74,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -113,6 +115,7 @@ class InboxActions(
     val markUnread: (String) -> Unit = {},
     /** Until when; 0 turns alerts back on. */
     val mute: (String, Long) -> Unit = { _, _ -> },
+    val rename: (String, String?) -> Unit = { _, _ -> },
     val delete: (String) -> Unit = {},
     val settings: () -> Unit = {},
     /** Null when texts are off or not permitted. */
@@ -143,6 +146,24 @@ fun InboxScreen(state: InboxState, actions: InboxActions, selected: String? = nu
         if (part < 0.5f) from.chip else to.chip, if (part < 0.5f) from.onChip else to.onChip,
     )
 
+    var runs by rememberSaveable { mutableIntStateOf(0) }
+    // Once on opening, to say hello.
+    LaunchedEffect(Unit) { if (runs == 0) runs = 1 }
+    var gaming by rememberSaveable { mutableStateOf(false) }
+    var treat by remember { mutableStateOf<Treat?>(null) }
+    val roll = remember { Animatable(0f) }
+    val playful = playful()
+    val cheat = if (searching) remember(state.query) { Cheat.of(state.query) } else null
+    LaunchedEffect(cheat) {
+        if (playful) when (cheat) {
+            Cheat.LIVES -> treat = Treat.LIVES
+            Cheat.CAKE -> treat = Treat.CAKE
+            Cheat.ROLL -> { roll.snapTo(0f); roll.animateTo(360f, tween(1_100)); roll.snapTo(0f) }
+            else -> {}
+        }
+    }
+
+    Box(Modifier.fillMaxSize().graphicsLayer { rotationZ = roll.value }) {
     Banded(
         band,
         header = {
@@ -153,10 +174,14 @@ fun InboxScreen(state: InboxState, actions: InboxActions, selected: String? = nu
                     Text("Archived", Modifier.semantics { heading() }, style = MaterialTheme.typography.displaySmall)
                 }
                 else -> {
+                    Box(contentAlignment = Alignment.BottomStart) {
+                    Runner(runs, band, Modifier.matchParentSize())
                     Row(Modifier.padding(start = 22.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(stringResource(R.string.app_name), Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.displaySmall, maxLines = 1)
+                        Title(stringResource(R.string.app_name), Modifier, { runs++ }) { gaming = true }
+                        Spacer(Modifier.weight(1f))
                         IconButton({ searching = true }) { Icon(Icons.Rounded.Search, "Search") }
                         IconButton(actions.settings) { Icon(Icons.Rounded.Settings, "Settings") }
+                    }
                     }
                     Tabs(state, pager.targetPage, band) { scope.launch { pager.animateScrollToPage(it) } }
                 }
@@ -167,7 +192,13 @@ fun InboxScreen(state: InboxState, actions: InboxActions, selected: String? = nu
         if (single) {
             val rows = if (searching) state.rows else state.archived
             ChatList(emptyList(), rows, selected, actions, hold) {
-                if (!state.loading && rows.isEmpty()) item(key = "empty") {
+                if (cheat == Cheat.GAME) item(key = "coin") {
+                    val lamp = room.home
+                    Text(
+                        "Insert coin", Modifier.padding(24.dp).fillMaxWidth().clip(gameShape(2, 4.dp)).background(lamp.bubble).bevel(4.dp).clickable(role = Role.Button) { gaming = true }.padding(20.dp),
+                        style = MaterialTheme.typography.headlineSmall, color = lamp.onBubble, textAlign = TextAlign.Center,
+                    )
+                } else if (!state.loading && rows.isEmpty()) item(key = "empty") {
                     if (searching) Empty(null, "Nothing found", "No names or messages match \"${state.query.trim()}\".")
                     else Empty(null, "Nothing archived", "Hold a chat in your inbox to archive it.")
                 }
@@ -218,6 +249,10 @@ fun InboxScreen(state: InboxState, actions: InboxActions, selected: String? = nu
             }
         }
     }
+    treat?.let { Shower(it) { treat = null } }
+    if (treat == Treat.LIVES) Shout("+30 lives", room.home.light, Modifier.align(Alignment.Center)) {}
+    }
+    if (gaming) Arcade { gaming = false }
     held?.let { HeldSheet(it, actions) { held = null } }
 }
 
@@ -353,7 +388,13 @@ private fun Favorite(row: InboxRow, modifier: Modifier, onClick: () -> Unit, onH
 private fun Empty(tab: Source?, title: String, body: String) {
     val lamp = LocalRoom.current.lamp(tab)
     Column(Modifier.fillMaxWidth().padding(horizontal = 36.dp, vertical = 48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(120.dp).clip(gameShape(1, 10.dp)).background(lamp.bubble).bevel(10.dp), contentAlignment = Alignment.Center) {
+        // Something to fiddle with while you wait.
+        var turns by remember { mutableIntStateOf(0) }
+        val angle by animateFloatAsState(turns * 90f, spring(0.45f, Spring.StiffnessMediumLow), label = "turn")
+        Box(
+            Modifier.size(120.dp).clickable(remember { MutableInteractionSource() }, null) { turns++ }.graphicsLayer { rotationZ = angle }.clip(gameShape(1, 10.dp)).background(lamp.bubble).bevel(10.dp),
+            contentAlignment = Alignment.Center,
+        ) {
             Icon(painterResource((tab ?: Source.TEXTS).mark), null, Modifier.size(54.dp), tint = lamp.onBubble)
         }
         Text(title, Modifier.padding(top = 26.dp, bottom = 8.dp), style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
@@ -401,7 +442,7 @@ private fun ChatRow(row: InboxRow, selected: Boolean, modifier: Modifier, onClic
                 if (unread) {
                     val lamp = room.lamp(c.source)
                     Box(
-                        Modifier.padding(start = 10.dp).heightIn(min = 22.dp).widthIn(min = 22.dp).background(lamp.bubble, gameShape(1))
+                        Modifier.padding(start = 10.dp).pops(row.unread).heightIn(min = 22.dp).widthIn(min = 22.dp).background(lamp.bubble, gameShape(1))
                             .padding(horizontal = 6.dp).semantics { contentDescription = "${row.unread} unread" },
                         contentAlignment = Alignment.Center,
                     ) { Text(if (row.unread > 99) "99+" else "${row.unread}", style = MaterialTheme.typography.labelSmall, color = lamp.onBubble) }
@@ -417,6 +458,8 @@ private fun HeldSheet(row: InboxRow, actions: InboxActions, onDone: () -> Unit) 
     val c = row.conversation
     var deleting by remember { mutableStateOf(false) }
     var muting by remember { mutableStateOf(false) }
+    var naming by remember { mutableStateOf(false) }
+    if (naming) return NameDialog(c, onDone) { actions.rename(c.id, it) }
     if (deleting) {
         ConfirmDelete("Delete this chat from Textris?", "${appName(c.source).replaceFirstChar(Char::uppercase)} still has it, and new messages will start it again here.", onDone) { actions.delete(c.id) }
         return
@@ -429,6 +472,7 @@ private fun HeldSheet(row: InboxRow, actions: InboxActions, onDone: () -> Unit) 
         Column(Modifier.navigationBarsPadding().padding(bottom = 12.dp)) {
             Text(c.name, Modifier.padding(horizontal = 24.dp, vertical = 8.dp), style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             SheetAction(if (c.pinned) Icons.Rounded.Star else Icons.Rounded.StarBorder, if (c.pinned) "Remove from favorites" else "Add to favorites") { actions.favorite(c.id, !c.pinned); onDone() }
+            SheetAction(Icons.Rounded.Edit, if (c.isGroup) "Rename group" else "Nickname") { naming = true }
             if (row.unread > 0) SheetAction(Icons.Rounded.DoneAll, "Mark as read") { actions.markRead(c.id); onDone() }
             else SheetAction(Icons.Rounded.MarkChatUnread, "Mark as unread") { actions.markUnread(c.id); onDone() }
             if (c.muted()) SheetAction(Icons.Rounded.Notifications, "Unmute") { actions.mute(c.id, 0); onDone() }

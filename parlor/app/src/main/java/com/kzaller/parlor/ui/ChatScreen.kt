@@ -214,6 +214,19 @@ fun ChatScreen(state: ChatState, actions: ChatActions) {
     val density = LocalDensity.current
     var bottomPx by remember { mutableIntStateOf(0) }
 
+    // Whatever comes after this one arrived while you were looking.
+    var startedAt by remember { mutableStateOf(messages.maxOfOrNull { it.id }) }
+    if (startedAt == null && messages.isNotEmpty()) startedAt = messages.maxOf { it.id }
+    var treat by remember { mutableStateOf<Treat?>(null) }
+    val playful = playful()
+    val latest = messages.firstOrNull()
+    LaunchedEffect(latest?.id) {
+        if (latest != null && playful && System.currentTimeMillis() - latest.at < 10 * 60_000) {
+            val found = Treat.of(Replies.body(latest.text))
+            if (found != null && firstTime(latest.id)) treat = found
+        }
+    }
+
     // Of everything, so that a reaction still counts as seen.
     val newest = state.messages.firstOrNull()
     LaunchedEffect(newest?.id) {
@@ -242,7 +255,7 @@ fun ChatScreen(state: ChatState, actions: ChatActions) {
             search?.let { words -> SearchField(words, { search = it }, { search = null }, "Search this chat") } ?: Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 actions.back?.let { IconButton(it) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } }
                 Avatar(c, 46.dp, Modifier.padding(start = if (actions.back == null) 12.dp else 2.dp), badge = false)
-                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                Column(Modifier.weight(1f).clip(gameShape(2, 4.dp)).clickable(onClickLabel = if (c.isGroup) "Rename group" else "Nickname") { asking = Asking.NAME }.padding(horizontal = 12.dp)) {
                     Text(c.name, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(c.source.label, style = MaterialTheme.typography.labelMedium)
                 }
@@ -261,7 +274,8 @@ fun ChatScreen(state: ChatState, actions: ChatActions) {
                 val older = messages.getOrNull(i + 1)
                 val newer = messages.getOrNull(i - 1)
                 val newDay = older == null || !sameDay(older.at, m.at)
-                Column(Modifier.animateItem()) {
+                val fresh = remember { i < 3 && startedAt != null && m.id > startedAt!! && System.currentTimeMillis() - m.at < 60_000 }
+                Column(Modifier.animateItem().arriving(fresh, m.fromMe)) {
                     if (m.id == firstNew) Row(Modifier.fillMaxWidth().padding(top = 18.dp), verticalAlignment = Alignment.CenterVertically) {
                         val light = LocalRoom.current.lamp(c.source).light
                         Box(Modifier.weight(1f).height(1.dp).background(light))
@@ -312,6 +326,7 @@ fun ChatScreen(state: ChatState, actions: ChatActions) {
             Found(words, actions.find) { m -> actions.reach(m); target = m.id; search = null }
         }
     }
+    treat?.let { Shower(it) { treat = null } }
     viewing?.let { m -> Viewer(m, { viewing = null }, { actions.save(m.attachment!!) }) { actions.share(m) } }
     forwarding?.let { m -> ForwardSheet(actions.targets, { forwarding = null }, { forwarding = null; actions.share(m) }) { forwarding = null; actions.forward(it, m) } }
     deleting?.let { m ->
@@ -352,7 +367,7 @@ private fun ChatMenu(c: Conversation, actions: ChatActions, onSearch: () -> Unit
             item(Icons.Rounded.Image, "Photos") { ask(Asking.PHOTOS) }
             item(if (c.pinned) Icons.Rounded.Star else Icons.Rounded.StarBorder, if (c.pinned) "Remove from favorites" else "Add to favorites") { actions.favorite(!c.pinned) }
             if (c.muted()) item(Icons.Rounded.Notifications, "Unmute") { actions.mute(0) } else item(Icons.Rounded.NotificationsOff, "Mute") { ask(Asking.MUTE) }
-            item(Icons.Rounded.Edit, "Nickname") { ask(Asking.NAME) }
+            item(Icons.Rounded.Edit, if (c.isGroup) "Rename group" else "Nickname") { ask(Asking.NAME) }
             actions.call?.let { item(Icons.Rounded.Call, "Call", it) }
         }
     }
@@ -419,7 +434,7 @@ private fun Bubble(m: Message, source: Source, group: Boolean, joinsOlder: Boole
             }
         }
         if (reactions.isNotEmpty()) Row(
-            Modifier.align(if (m.fromMe) Alignment.BottomStart else Alignment.BottomEnd).offset(x = if (m.fromMe) 8.dp else (-8).dp, y = 20.dp)
+            Modifier.align(if (m.fromMe) Alignment.BottomStart else Alignment.BottomEnd).offset(x = if (m.fromMe) 8.dp else (-8).dp, y = 20.dp).pops(reactions.size)
                 .background(room.ground, CircleShape).padding(2.dp).background(room.raised, CircleShape).border(1.dp, room.line, CircleShape).padding(horizontal = 8.dp, vertical = 3.dp)
                 .clearAndSetSemantics { contentDescription = reactions.joinToString { "${if (it.mine) "You" else it.who ?: "They"} reacted ${it.emoji}" } },
             horizontalArrangement = Arrangement.spacedBy(3.dp),

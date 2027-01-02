@@ -47,6 +47,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -75,6 +76,8 @@ import com.kzaller.parlor.ui.InboxScreen
 import com.kzaller.parlor.ui.LocalRoom
 import com.kzaller.parlor.ui.NewMessageActions
 import com.kzaller.parlor.ui.NewMessageScreen
+import com.kzaller.parlor.ui.LocalPlay
+import com.kzaller.parlor.ui.Play
 import com.kzaller.parlor.ui.ParlorTheme
 import com.kzaller.parlor.ui.ParlorViewModel
 import com.kzaller.parlor.ui.SetupActions
@@ -91,7 +94,9 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null || intent.action != Intent.ACTION_SEND) openFrom(intent)
         setContent {
             val theme by vm.prefs.theme.collectAsStateWithLifecycle()
-            ParlorTheme(theme = theme) { Root() }
+            val extras by vm.prefs.extras.collectAsStateWithLifecycle()
+            val best by vm.prefs.best.collectAsStateWithLifecycle()
+            ParlorTheme(theme = theme) { CompositionLocalProvider(LocalPlay provides remember(extras, best) { Play(extras, best, vm.prefs::scored) }) { Root() } }
         }
     }
 
@@ -160,7 +165,7 @@ class MainActivity : ComponentActivity() {
         if (!onboarded || settings) {
             BackHandler(settings) { settings = false }
             SetupScreen(
-                SetupState(!onboarded, texts, notifications, sources, clearOriginals, theme, alertsAllowed, alerts, hideOriginals, history),
+                SetupState(!onboarded, texts, notifications, sources, clearOriginals, theme, alertsAllowed, alerts, hideOriginals, history, LocalPlay.current.on),
                 SetupActions(
                     done = { if (onboarded) settings = false else vm.prefs.finishOnboarding() },
                     allowTexts = { askTexts.launch(textPermissions) },
@@ -172,7 +177,7 @@ class MainActivity : ComponentActivity() {
                     setTheme = vm.prefs::setTheme,
                     allowAlerts = { if (Build.VERSION.SDK_INT >= 33) askAlerts.launch(Manifest.permission.POST_NOTIFICATIONS) else openAlertSettings() },
                     setAlerts = vm.prefs::setAlerts,
-                    setHideOriginals = vm.prefs::setHideOriginals,
+                    setHideOriginals = vm.prefs::setHideOriginals, setExtras = vm.prefs::setExtras,
                     pickHistory = { launch { pickHistory.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/json", "application/octet-stream")) } },
                     dismissHistory = { vm.history.dismiss() },
                 ),
@@ -191,7 +196,7 @@ class MainActivity : ComponentActivity() {
             open = vm::open, query = vm::setQuery, showArchived = vm::setShowArchived,
             favorite = { id, on -> vm.setPinned(id, on) }, archive = { id, on -> vm.setArchived(id, on) },
             markRead = { vm.markRead(it) }, markUnread = { vm.markUnread(it) }, mute = { id, until -> vm.mute(id, until) },
-            delete = { vm.deleteChat(it) }, settings = { settings = true },
+            rename = { id, name -> vm.rename(id, name) }, delete = { vm.deleteChat(it) }, settings = { settings = true },
             newText = if (texts && Source.TEXTS in sources) ({ vm.compose() }) else null,
         )
         val composing by vm.composing.collectAsStateWithLifecycle()

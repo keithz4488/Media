@@ -95,6 +95,14 @@ Also here: double-tap for a heart, forward, delete (from Textris only), search i
 mark as unread, drafts, and Discord's formatting. Not possible from outside the other apps: typing and read status,
 editing or unsending, calls, who is online, and Discord channels that do not notify you.
 
+## Names and fun
+
+Tap a group's name at the top of its chat, or hold the chat in the inbox, to rename it. Only you see the name.
+
+Certain words set something off when they arrive or are sent, a few things can be typed into the search box, and the
+title is worth tapping more than once. Settings > Fun > Playful extras turns the animations off, as does Android's own
+"Remove animations".
+
 ## RCS groups
 
 Google Messages files RCS groups in the phone's store under a code instead of names. `data/RcsGroups.kt` names
@@ -117,6 +125,8 @@ Settings > Apps > Textris > three dots > **Allow restricted settings**, then try
 - [android-smsmms](https://github.com/klinker41/android-smsmms) by Jacob Klinker, packing group texts and pictures (Apache 2.0)
 - [Coil](https://github.com/coil-kt/coil), image loading and video thumbnails (Apache 2.0)
 - [Media3 ExoPlayer](https://github.com/androidx/media), playing videos and recordings (Apache 2.0)
+- [Konfetti](https://github.com/DanielMartinus/Konfetti) by Dion Segijn, everything that rains down (ISC)
+- [compose-tetris](https://github.com/vitaviva/compose-tetris) by fundroid, the rules of the hidden game (MIT)
 - [Retro Grid](https://magicui.design/docs/components/retro-grid) from Magic UI, redrawn for Compose (MIT)
 - [Pixelarticons](https://github.com/halfmage/pixelarticons) by Gerrit Halfmann, the sprites (MIT)
 - [Tabler Icons](https://github.com/tabler/tabler-icons) by Paweł Kuna, the bubble in the app icon and the theme pictures (MIT)
