@@ -80,7 +80,11 @@ class Prefs(context: Context) {
     /** Who a group started here is for, in case the phone forgets a thread nobody has written in yet. */
     fun startedWith(threadId: Long): List<String> = store.getString("started.$threadId", null)?.split(' ').orEmpty()
     fun setStartedWith(threadId: Long, people: List<String>) = store.edit { putString("started.$threadId", people.joinToString(" ")) }
-    fun forgetStarted() = store.edit { store.all.keys.filter { it.startsWith("started.") }.forEach { remove(it) } }
+    /** Threads whose older texts have been brought in, or should not be. */
+    fun filled(threadId: Long) = store.getBoolean("filled.$threadId", false)
+    fun setFilled(threadId: Long) = store.edit { putBoolean("filled.$threadId", true) }
+
+    fun forgetThreads() = store.edit { store.all.keys.filter { it.startsWith("started.") || it.startsWith("filled.") }.forEach { remove(it) } }
 
     /** Whether texts copied before Textris could show videos and the like have been looked through for them. */
     var mediaFilledIn: Boolean

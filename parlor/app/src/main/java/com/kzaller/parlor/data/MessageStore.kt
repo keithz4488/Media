@@ -21,7 +21,7 @@ class MessageStore(private val db: ParlorDatabase) {
     }
 
     /**
-     * Folds [group], from the phone's store, into [seen], which notifications started. [seen] keeps its id, because
+     * Folds [group], a group or a person from the phone's store, into [seen], which notifications started. [seen] keeps its id, because
      * replies and alerts already go by it.
      */
     suspend fun merge(group: Conversation, seen: Conversation): Conversation {
@@ -30,8 +30,8 @@ class MessageStore(private val db: ParlorDatabase) {
         dao.moveScheduled(group.id, seen.id)
         val now = dao.conversation(group.id) ?: group
         val joined = (if (now.lastAt > seen.lastAt) now else seen).copy(
-            id = seen.id, title = seen.title, isGroup = true, address = group.address, smsThreadId = group.smsThreadId,
-            avatar = seen.avatar ?: group.avatar, readAt = maxOf(seen.readAt, now.readAt), pinned = seen.pinned || now.pinned,
+            id = seen.id, title = if (group.isGroup) seen.title else group.title, isGroup = group.isGroup, address = group.address, smsThreadId = group.smsThreadId,
+            avatar = group.avatar?.takeIf { !group.isGroup } ?: seen.avatar ?: group.avatar, readAt = maxOf(seen.readAt, now.readAt), pinned = seen.pinned || now.pinned,
             archived = seen.archived && now.archived, nickname = seen.nickname ?: now.nickname,
             mutedUntil = maxOf(seen.mutedUntil, now.mutedUntil), draft = seen.draft.ifEmpty { now.draft },
         )

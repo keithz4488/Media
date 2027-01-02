@@ -177,6 +177,9 @@ interface ParlorDao {
     @Query("DELETE FROM conversations WHERE id = :id")
     suspend fun deleteConversation(id: String)
 
+    @Query("SELECT MIN(at) FROM messages WHERE conversationId = :id")
+    suspend fun oldest(id: String): Long?
+
     @Query("SELECT MIN(m.at) FROM messages m JOIN conversations c ON c.id = m.conversationId WHERE c.id = :id AND m.fromMe = 0 AND m.hidden = 0 AND m.at > c.readAt")
     suspend fun oldestUnread(id: String): Long?
 

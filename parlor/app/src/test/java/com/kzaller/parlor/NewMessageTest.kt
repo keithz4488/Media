@@ -123,7 +123,7 @@ class NewMessageTest {
         phone.forgetful = true
         assertEquals(listOf("5550100101", "5550100102"), sms.recipients(thread))
         assertTrue(sms.recipients(99).isEmpty())
-        prefs.forgetStarted()
+        prefs.forgetThreads()
         assertTrue(sms.recipients(thread).isEmpty())
     }
 

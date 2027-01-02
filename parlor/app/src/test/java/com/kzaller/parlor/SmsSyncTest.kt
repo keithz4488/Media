@@ -18,10 +18,12 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.kzaller.parlor.data.Contacts
 import com.kzaller.parlor.data.Conversation
+import com.kzaller.parlor.data.Message
 import com.kzaller.parlor.data.MessageStore
 import com.kzaller.parlor.data.ParlorDatabase
 import com.kzaller.parlor.data.Prefs
 import com.kzaller.parlor.data.SmsSync
+import com.kzaller.parlor.data.sameLine
 import com.kzaller.parlor.data.Source
 import com.kzaller.parlor.notify.Alerts
 import com.kzaller.parlor.notify.NotificationInbox
@@ -41,11 +43,24 @@ import org.robolectric.annotation.Config
 
 /** Just enough of the phone's own message store. */
 class FakeTexts : ContentProvider() {
+    class Known(val id: Long, val name: String, val number: String)
     class Sms(val id: Long, val thread: Long, val address: String, val body: String, val at: Long, val type: Int = 1)
 
     override fun onCreate() = true
     override fun query(uri: Uri, columns: Array<String>?, where: String?, args: Array<String>?, order: String?): Cursor {
         val c = MatrixCursor(columns)
+        fun add(row: Map<String, Any?>) = c.addRow(columns!!.map { row[it] })
+        if (uri.authority == "com.android.contacts") {
+            if (uri.path!!.startsWith("/phone_lookup")) contacts.filter { sameLine(it.number, uri.lastPathSegment!!) }.forEach { add(mapOf("display_name" to it.name)) }
+            else if (uri.path == "/data/phones") contacts.forEach { add(mapOf("contact_id" to it.id, "display_name" to it.name, "data1" to it.number)) }
+            else if (uri.path!!.startsWith("/contacts/")) add(mapOf("_id" to uri.lastPathSegment!!.toLong()))
+            return c
+        }
+        if (uri.authority == "sms" && where == "thread_id = ?") {
+            texts.filter { it.thread == args!![0].toLong() }.sortedByDescending { it.id }
+                .forEach { add(mapOf("_id" to it.id, "thread_id" to it.thread, "address" to it.address, "body" to it.body, "date" to it.at, "type" to it.type)) }
+            return c
+        }
         when {
             uri.authority == "sms" -> texts.filter { it.id > args!![0].toLong() }.sortedByDescending { it.id }
                 .forEach { c.addRow(arrayOf<Any?>(it.id, it.thread, it.address, it.body, it.at, it.type)) }
@@ -60,6 +75,7 @@ class FakeTexts : ContentProvider() {
     override fun update(uri: Uri, values: ContentValues?, where: String?, args: Array<String>?) = 0
 
     companion object {
+        val contacts = mutableListOf<Known>()
         val texts = mutableListOf<Sms>()
         val people = mutableMapOf<Long, String>()
         val threads = mutableMapOf<Long, String>()
@@ -80,8 +96,8 @@ class SmsSyncTest {
 
     @Before fun phone() {
         shadowOf(context).grantPermissions(Manifest.permission.READ_SMS)
-        for (authority in listOf("sms", "mms", "mms-sms")) Robolectric.buildContentProvider(FakeTexts::class.java).create(authority)
-        FakeTexts.texts.clear(); FakeTexts.people.clear(); FakeTexts.threads.clear()
+        for (authority in listOf("sms", "mms", "mms-sms", "com.android.contacts")) Robolectric.buildContentProvider(FakeTexts::class.java).create(authority)
+        FakeTexts.contacts.clear(); FakeTexts.texts.clear(); FakeTexts.people.clear(); FakeTexts.threads.clear()
         FakeTexts.people += mapOf(1L to "+15550100101", 2L to "+15550100102")
         FakeTexts.threads += mapOf(1L to "1", 2L to "1 2")
     }
@@ -139,5 +155,63 @@ class SmsSyncTest {
         val group = store.dao.inbox().first().map { it.conversation }.single { it.isGroup }
         assertFalse(group.id == "TEXTS:thread:9")
         assertEquals("group", inbox.handles.value.getValue(group.id).notificationKey)
+    }
+
+    private fun from(name: String, text: String, at: Long, link: String? = null): Notification {
+        val me = Person.Builder().setName("Me").setKey("me").build()
+        val style = NotificationCompat.MessagingStyle(me).addMessage(text, at, Person.Builder().setName(name).setUri(link).build())
+        return NotificationCompat.Builder(context as Context, "c").setSmallIcon(android.R.drawable.ic_dialog_email).setStyle(style).build()
+    }
+    private suspend fun chats() = store.dao.inbox().first()
+    private fun known(name: String, number: String, id: Long = FakeTexts.contacts.size + 1L) { FakeTexts.contacts += FakeTexts.Known(id, name, number) }
+
+    @Test fun `a chat message the phone does not file still joins the person's thread, older texts and all`() = runBlocking {
+        shadowOf(context).grantPermissions(Manifest.permission.READ_CONTACTS)
+        known("Ana Di\u00e1z", "+15550100101")
+        // Past the first import's reach, so Textris has never seen this thread.
+        prefs.lastSmsId = 5_000
+        FakeTexts.texts += listOf(FakeTexts.Sms(1, 1, "+15550100101", "long ago", now - 900 * hour), FakeTexts.Sms(2, 1, "+15550100101", "hello", now - 800 * hour, type = 2))
+        inbox.receive("k", Source.TEXTS, from("Ana Diaz", "look at this", now), now)
+        val one = chats().single()
+        assertEquals(listOf("look at this", "hello", "long ago"), words(one.conversation.id))
+        assertEquals(1, one.unread)
+        assertEquals("+15550100101", one.conversation.address)
+        inbox.receive("k", Source.TEXTS, from("Ana Diaz", "and this", now + 1), now)
+        assertEquals(4, words(chats().single().conversation.id).size)
+    }
+
+    @Test fun `a chat already split off is folded back in`() = runBlocking {
+        shadowOf(context).grantPermissions(Manifest.permission.READ_CONTACTS)
+        FakeTexts.texts += FakeTexts.Sms(1, 1, "+15550100101", "before", now - 50 * hour)
+        sync.sync()
+        // Named only now, so the thread is still under its number.
+        known("Ana", "+15550100101")
+        store.dao.insert(Conversation("TEXTS:chat:Ana", Source.TEXTS, "Ana"))
+        store.ingest(Message(conversationId = "TEXTS:chat:Ana", sender = "Ana", text = "link", at = now - hour, notifKey = "n"))
+        store.addOutgoing("TEXTS:chat:Ana", "Lol", now)
+        assertEquals(2, chats().size)
+        sync.recheckNames(); sync.sync()
+        val one = chats().single().conversation
+        assertEquals(listOf("Lol", "link", "before"), words(one.id))
+        assertEquals("Ana" to false, one.title to one.isGroup)
+        assertEquals(1L, one.smsThreadId)
+    }
+
+    @Test fun `two people with one name are kept apart unless the notification says which`() = runBlocking {
+        shadowOf(context).grantPermissions(Manifest.permission.READ_CONTACTS)
+        known("Ana", "+15550100101"); known("Ana", "+15550100102")
+        FakeTexts.threads[2] = "2"
+        FakeTexts.texts += listOf(FakeTexts.Sms(1, 1, "+15550100101", "one", now - 9 * hour), FakeTexts.Sms(2, 2, "+15550100102", "two", now - 8 * hour))
+        sync.sync()
+        inbox.receive("k", Source.TEXTS, from("Ana", "which?", now), now)
+        assertEquals(3, chats().size)
+        inbox.receive("k2", Source.TEXTS, from("Ana", "me", now + 1, "tel:+15550100101"), now)
+        assertTrue("me" in words(chats().single { it.conversation.smsThreadId == 1L }.conversation.id))
+        assertEquals(listOf("two"), words(chats().single { it.conversation.smsThreadId == 2L }.conversation.id))
+    }
+
+    @Test fun `numbers that only end alike are different people`() {
+        assertTrue(sameLine("+1 555-010-0101", "5550100101"))
+        assertFalse(sameLine("+15550100101", "+12120100101"))
     }
 }

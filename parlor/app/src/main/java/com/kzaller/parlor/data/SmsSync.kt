@@ -41,7 +41,8 @@ class SmsSync(
         lock.withLock {
             try {
                 val firstTime = prefs.lastSmsId < 0
-                if (!namesChecked) {
+                val check = !namesChecked
+                if (check) {
                     refreshNames()
                     namesChecked = true
                 }
@@ -64,6 +65,8 @@ class SmsSync(
                     Triple(sms, mms, done)
                 }
                 groups.tidy()
+                // Chats that notifications started apart from the phone's own thread with the same person.
+                if (check) for (c in dao.recent()) if (c.source == Source.TEXTS && !c.isGroup && c.smsThreadId == null) runCatching { homeOf(c.title, emptyList(), null, recipients) }
                 prefs.lastSmsId = lastSms
                 prefs.lastMmsId = lastMms
                 complete
@@ -99,11 +102,61 @@ class SmsSync(
         }
     }
 
-    private suspend fun importSms(recipients: Lazy<Map<Long, List<String>>>): Long {
+    /**
+     * The phone's thread with the person a notification is about, which may know them by another name than the
+     * notification does. A chat that was started apart from it is folded in. Null if there is none, or no telling.
+     */
+    suspend fun home(title: String, links: List<String>, holds: suspend (Conversation) -> Boolean): Conversation? = withContext(Dispatchers.IO) {
+        if (!permitted()) return@withContext null
+        lock.withLock { runCatching { homeOf(title, links, holds, lazy { loadRecipients() }) }.onFailure { Log.w("Parlor", "Could not match a chat", it) }.getOrNull() }
+    }
+
+    private suspend fun homeOf(title: String, links: List<String>, holds: (suspend (Conversation) -> Boolean)?, recipients: Lazy<Map<Long, List<String>>>): Conversation? {
+        val numbers = contacts.numbers(title, links)
+        val threads = if (numbers.isEmpty()) emptyList() else recipients.value.filterValues { all -> all.singleOrNull()?.let { one -> one.isNotBlank() && numbers.any { sameLine(it, one) } } == true }.keys
+        // Someone with two numbers has two threads; the one in use is the one meant.
+        val thread = if (threads.size < 2) threads.firstOrNull() else threads.maxByOrNull { newestIn(it) }
+        return store.transaction {
+            val found = (if (thread != null) conversationFor(thread, recipients, null) else null)
+                ?: holds?.let { has -> dao.smsConversations().filter { !it.isGroup && alike(it.title, title) && has(it) }.singleOrNull() } ?: return@transaction null
+            val apart = dao.byTitle(Source.TEXTS, title).filter { !it.isGroup && it.smsThreadId == null && it.id != found.id }.singleOrNull()
+            if (apart != null) store.merge(found, apart) else found
+        }
+    }
+
+    /** "Ana" and "Ana Diaz". */
+    private fun alike(a: String, b: String): Boolean {
+        val (x, y) = listOf(a, b).map { plain(it).split(' ').filter(String::isNotEmpty) }
+        return x.isNotEmpty() && y.isNotEmpty() && x.zip(y).all { (p, q) -> p == q }
+    }
+
+    private fun newestIn(thread: Long): Long = context.contentResolver.query(Telephony.Sms.CONTENT_URI, arrayOf("date"), "thread_id = ?", arrayOf("$thread"), "date DESC")
+        ?.use { if (it.moveToFirst()) it.getLong(0) else 0 } ?: 0
+
+    /** The first import stops at the newest few thousand texts, so the rest of a chat is brought in when it comes up. */
+    suspend fun fill(conversationId: String) = withContext(Dispatchers.IO) {
+        if (!permitted()) return@withContext
+        lock.withLock {
+            val thread = dao.conversation(conversationId)?.smsThreadId?.takeIf { !prefs.filled(it) } ?: return@withLock
+            runCatching {
+                store.transaction {
+                    // Old messages are not news.
+                    dao.readUpTo(conversationId, (dao.oldest(conversationId) ?: System.currentTimeMillis()) - 1)
+                    val recipients = lazy { loadRecipients() }
+                    importSms(recipients, thread)
+                    importMms(recipients, thread)
+                }
+                prefs.setFilled(thread)
+            }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; Log.w("Parlor", "Could not bring in older texts", it) }
+        }
+    }
+
+    /** What is new, or all of one [thread]. */
+    private suspend fun importSms(recipients: Lazy<Map<Long, List<String>>>, thread: Long? = null): Long {
         val after = prefs.lastSmsId
         var highest = maxOf(after, 0)
         val columns = arrayOf("_id", "thread_id", "address", "body", "date", "type")
-        context.contentResolver.query(Telephony.Sms.CONTENT_URI, columns, "_id > ?", arrayOf("${after - OVERLAP}"), "_id DESC")?.use { c ->
+        context.contentResolver.query(Telephony.Sms.CONTENT_URI, columns, if (thread == null) "_id > ?" else "thread_id = ?", arrayOf("${thread ?: (after - OVERLAP)}"), "_id DESC")?.use { c ->
             var count = 0
             while (c.moveToNext() && count++ < IMPORT_LIMIT) {
                 val id = c.getLong(0)
@@ -139,14 +192,14 @@ class SmsSync(
         return highest
     }
 
-    private suspend fun importMms(recipients: Lazy<Map<Long, List<String>>>): Pair<Long, Boolean> {
+    private suspend fun importMms(recipients: Lazy<Map<Long, List<String>>>, thread: Long? = null): Pair<Long, Boolean> {
         val after = prefs.lastMmsId
         var highest = maxOf(after, 0)
         var stillArriving = Long.MAX_VALUE
         // 128 = sent, 132 = downloaded. Anything else is a "you have a picture" stub.
-        val where = "_id > ? AND m_type IN (128, 132) AND msg_box != ${Telephony.Mms.MESSAGE_BOX_DRAFTS}"
+        val where = (if (thread == null) "_id > ?" else "thread_id = ?") + " AND m_type IN (128, 132) AND msg_box != ${Telephony.Mms.MESSAGE_BOX_DRAFTS}"
         val columns = arrayOf("_id", "thread_id", "date", "msg_box")
-        context.contentResolver.query(Telephony.Mms.CONTENT_URI, columns, where, arrayOf("${after - OVERLAP}"), "_id DESC")?.use { c ->
+        context.contentResolver.query(Telephony.Mms.CONTENT_URI, columns, where, arrayOf("${thread ?: (after - OVERLAP)}"), "_id DESC")?.use { c ->
             var count = 0
             while (c.moveToNext() && count++ < IMPORT_LIMIT / 4) {
                 val id = c.getLong(0)

@@ -33,11 +33,17 @@ data class Person(
 private val accents = Regex("\\p{M}+")
 
 /** Lower case and without accents, so "jose" finds José. */
-private fun plain(s: String) = Normalizer.normalize(s, Normalizer.Form.NFD).replace(accents, "").lowercase().trim()
+internal fun plain(s: String) = Normalizer.normalize(s, Normalizer.Form.NFD).replace(accents, "").lowercase().trim()
 
 // The replacement for this needs Android 12.
 @Suppress("DEPRECATION")
 fun sameNumber(a: String, b: String) = PhoneNumberUtils.compare(a, b)
+
+/** Stricter: the check above is content with the last seven digits, which two area codes can share. */
+fun sameLine(a: String, b: String): Boolean {
+    val (x, y) = listOf(a, b).map { it.filter(Char::isDigit).takeLast(10) }
+    return sameNumber(a, b) && (x.length < 10 || y.length < 10 || x == y)
+}
 
 fun prettyNumber(number: String): String = PhoneNumberUtils.formatNumber(number, Locale.getDefault().country) ?: number
 

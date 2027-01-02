@@ -53,7 +53,8 @@ class NotificationInbox(
         if (source == Source.TEXTS) sms.sync()
 
         if (source == Source.DISCORD && discord?.wants(parsed.chatKey, parsed.title, dao.conversation("$source:chat:${parsed.chatKey}")) == false) return
-        val conversation = store.transaction { conversationFor(source, parsed) }.let { if (source == Source.DISCORD && discord != null) discord.tie(it, parsed.chatKey) else it }
+        val home = if (source == Source.TEXTS && !parsed.isGroup) homeOf(parsed) else null
+        val conversation = (home ?: store.transaction { conversationFor(source, parsed) }).let { if (source == Source.DISCORD && discord != null) discord.tie(it, parsed.chatKey) else it }
         val handle = NotificationParser.replyHandle(key, n)
         _handles.update { all ->
             val old = all[conversation.id]
@@ -97,6 +98,15 @@ class NotificationInbox(
             val shown = alerts.show(conversation.id, handles.value[conversation.id]?.action != null || canMms(conversation, canText()))
             if (shown && prefs.hideOriginals.value) ParlorListenerService.dismiss(key)
         }
+        if (conversation.smsThreadId != null) sms.fill(conversation.id)
+    }
+
+    /** The phone's own thread with this person, unless it goes by this very name and needs no looking for. */
+    private suspend fun homeOf(p: ParsedNotification): Conversation? {
+        val named = dao.byTitle(Source.TEXTS, p.title).filter { !it.isGroup }
+        if (named.size == 1 && named[0].smsThreadId != null) return null
+        val last = p.messages.last()
+        return sms.home(p.title, p.links) { dao.holds(it.id, last.text.trim(), last.fromMe, last.at - 30_000, last.at + 30_000) }
     }
 
     /** The owning app withdrew its notification, which it does when you read the chat there. */
@@ -128,7 +138,7 @@ class NotificationInbox(
         val existing = dao.conversation(id)
         if (existing != null) {
             // A channel keeps the name the server gives it.
-            if (existing.title == p.title || existing.channel != null) return existing
+            if (existing.title == p.title || existing.channel != null || (!existing.isGroup && existing.smsThreadId != null)) return existing
             return existing.copy(title = p.title).also { dao.update(it) }
         }
         // History brought in from a file: matched by the chat's own number, or else by a name only it has.

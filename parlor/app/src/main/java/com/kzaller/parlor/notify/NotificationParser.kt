@@ -21,6 +21,8 @@ data class ParsedNotification(
     val isGroup: Boolean,
     val avatar: Icon?,
     val messages: List<ParsedMessage>,
+    /** Who it is from, as links to a number or a contact, if it says. */
+    val links: List<String> = emptyList(),
 )
 
 /** What we need to answer a chat through the app that owns it. */
@@ -85,7 +87,8 @@ object NotificationParser {
         val chatKey = n.shortcutId?.takeIf { source != Source.TEXTS } ?: title
         val avatar = n.getLargeIcon()
             ?: style?.messages?.lastOrNull { it.person?.icon != null }?.person?.icon?.takeIf { !isGroup }?.let { runCatching { it.toIcon(null) }.getOrNull() }
-        return ParsedNotification(chatKey, title, isGroup, avatar, messages)
+        val links = if (isGroup) emptyList() else style?.messages.orEmpty().mapNotNull { it.person }.filter { it.key == null || it.key != style?.user?.key }.mapNotNull { it.uri }.distinct()
+        return ParsedNotification(chatKey, title, isGroup, avatar, messages, links)
     }
 
     @Suppress("DEPRECATION")

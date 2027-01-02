@@ -117,7 +117,10 @@ class ParlorViewModel(application: Application) : AndroidViewModel(application) 
     fun open(id: String?) {
         depth.value = PAGE
         openChat.value = id
-        if (id != null) viewModelScope.launch { app.discord.refresh(id) }
+        if (id != null) {
+            viewModelScope.launch { app.discord.refresh(id) }
+            app.scope.launch { app.sms.fill(id) }
+        }
     }
 
     private var older: Job? = null
@@ -146,6 +149,8 @@ class ParlorViewModel(application: Application) : AndroidViewModel(application) 
     fun deleteChat(id: String) = app.scope.launch {
         if (openChat.value == id) openChat.value = null
         app.alerts.cancel(id)
+        // Or the older texts would come back.
+        dao.conversation(id)?.smsThreadId?.let(prefs::setFilled)
         app.store.deleteChat(id)
     }
 
