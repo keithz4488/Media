@@ -87,6 +87,8 @@ dependencies {
     implementation(libs.coil.video)
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.ui)
+    implementation(libs.media3.okhttp)
+    implementation(libs.okhttp)
     implementation(libs.haze)
     // Only its message packing is used, so its networking dependencies stay out.
     implementation(libs.mms) { isTransitive = false }
@@ -96,6 +98,7 @@ dependencies {
     implementation(libs.androidx.emoji2.emojipicker)
 
     testImplementation(libs.junit)
+    testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.roborazzi)

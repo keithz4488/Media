@@ -26,7 +26,7 @@ data class Attached(val path: String, val name: String, val type: String) {
     val isAudio get() = type.startsWith("audio/")
 }
 
-class Attachments(private val context: Context) {
+class Attachments(private val context: Context, /** Fetches a picture that is still on Discord. */ private val download: suspend (String, File) -> Unit = { _, _ -> error("Not on this phone") }) {
     private val outbox get() = File(context.filesDir, "outbox")
 
     suspend fun take(uri: Uri): Attached? = withContext(Dispatchers.IO) {
@@ -48,7 +48,8 @@ class Attachments(private val context: Context) {
     /** A copy of a message's picture, video or other part with a proper name and type, which the stored one lacks. */
     suspend fun picture(address: String): Attached? = withContext(Dispatchers.IO) {
         runCatching {
-            val uri = Uri.parse(address)
+            val uri = if (!address.startsWith("https:")) Uri.parse(address)
+            else blank(Uri.parse(address).lastPathSegment.orEmpty().takeLast(80)).let { download(address, it); Uri.fromFile(it) }
             val look = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             context.contentResolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it, null, look) }
             val types = MimeTypeMap.getSingleton()

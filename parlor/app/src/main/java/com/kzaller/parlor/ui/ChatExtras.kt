@@ -91,7 +91,7 @@ internal fun Gallery(load: suspend () -> List<Message>, onClose: () -> Unit, onO
         ) {
             items(found, key = { "${it.id} ${it.attachment}" }) { m ->
                 AsyncImage(
-                    m.attachment, "Photo from ${if (m.fromMe) "you" else m.sender ?: "them"}, ${dayName(m.at)}",
+                    m.parts.first().still, "Photo from ${if (m.fromMe) "you" else m.sender ?: "them"}, ${dayName(m.at)}",
                     Modifier.aspectRatio(1f).clip(gameShape(2, 4.dp)).background(room.raised).clickable(role = Role.Button) { onOpen(m) }, contentScale = ContentScale.Crop,
                 )
             }

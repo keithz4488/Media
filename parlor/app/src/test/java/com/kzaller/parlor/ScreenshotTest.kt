@@ -1,5 +1,13 @@
 package com.kzaller.parlor
 
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.background
+import com.kzaller.parlor.ui.LocalRoom
+import com.kzaller.parlor.ui.DiscordActions
+import com.kzaller.parlor.ui.DiscordSetup
+import com.kzaller.parlor.data.Room
+import com.kzaller.parlor.data.DiscordState
 import android.app.Application
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -356,6 +364,15 @@ class ScreenshotTest {
     }
     @Config(qualifiers = "w800dp-h890dp-xhdpi")
     @Test fun settingsUnfolded() = shoot("settings-unfolded", dark = false) { SetupScreen(SetupState(false, true, true, enabled, false), SetupActions()) }
+
+    private fun server(d: DiscordState) = @androidx.compose.runtime.Composable {
+        Box(Modifier.background(LocalRoom.current.ground).padding(20.dp).fillMaxSize()) { DiscordSetup(d, DiscordActions()) }
+    }
+    @Test fun discordNew() = shoot("discord-new") { server(DiscordState())() }
+    @Test fun discordInvite() = shoot("discord-invite") { server(DiscordState(connected = true, invite = "x"))() }
+    @Test fun discordOn() = shoot("discord-on") {
+        server(DiscordState(connected = true, invite = "x", server = "5" to "Arcade", live = true, canRead = false, rooms = listOf(Room("1", "#general"), Room("2", "#memes", on = false), Room("3", "#staff", open = false))))()
+    }
 
     @Config(qualifiers = "w840dp-h720dp-xhdpi")
     @Test fun unfolded() = shoot("unfolded") {

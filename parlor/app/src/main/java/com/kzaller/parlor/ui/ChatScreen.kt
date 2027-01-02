@@ -178,6 +178,8 @@ class ChatActions(
     val rename: (String?) -> Unit = {},
     /** Null when there is no number to call. */
     val call: (() -> Unit)? = null,
+    /** Opens one message in Discord. Null unless this is a channel the bot reads, where reactions are made there. */
+    val inDiscord: ((Message) -> Unit)? = null,
     /** Opens a contact card or file in whichever app handles it. */
     val openPart: (Part) -> Unit = {},
     val mic: Mic? = null,
@@ -292,8 +294,9 @@ fun ChatScreen(state: ChatState, actions: ChatActions) {
                         joinsOlder = !newDay && together(older, m),
                         joinsNewer = newer != null && sameDay(m.at, newer.at) && together(m, newer),
                         reactions = folded.reactions[m.id].orEmpty(),
-                        onReact = if (state.route == Route.HAND_OVER) null else ({ actions.react(m, it) }),
+                        onReact = if (state.route == Route.HAND_OVER || actions.inDiscord != null) null else ({ actions.react(m, it) }),
                         onMore = { pickFor = m },
+                        onReactThere = actions.inDiscord?.let { { it(m) } },
                         onRetry = { actions.retry(m.id) },
                         onOpen = actions.openOriginal,
                         flash = m.id == flash,
@@ -379,7 +382,7 @@ private fun together(a: Message, b: Message) = a.fromMe == b.fromMe && a.sender 
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Bubble(m: Message, source: Source, group: Boolean, joinsOlder: Boolean, joinsNewer: Boolean, reactions: List<Reaction>, onReact: ((String) -> Unit)?, onMore: () -> Unit, onRetry: () -> Unit, onOpen: () -> Unit,
+private fun Bubble(m: Message, source: Source, group: Boolean, joinsOlder: Boolean, joinsNewer: Boolean, reactions: List<Reaction>, onReact: ((String) -> Unit)?, onMore: () -> Unit, onReactThere: (() -> Unit)?, onRetry: () -> Unit, onOpen: () -> Unit,
     flash: Boolean, onReply: () -> Unit, onQuote: (() -> Unit)?, onView: (Message) -> Unit, onOpenPart: (Part) -> Unit, onForward: () -> Unit, onDelete: () -> Unit,
 ) {
     var timed by remember { mutableStateOf(false) }
@@ -439,9 +442,9 @@ private fun Bubble(m: Message, source: Source, group: Boolean, joinsOlder: Boole
                 .clearAndSetSemantics { contentDescription = reactions.joinToString { "${if (it.mine) "You" else it.who ?: "They"} reacted ${it.emoji}" } },
             horizontalArrangement = Arrangement.spacedBy(3.dp),
         ) {
-            for ((emoji, n) in reactions.groupingBy { it.emoji }.eachCount()) Text(if (n > 1) "$emoji $n" else emoji, style = MaterialTheme.typography.bodyMedium, color = room.ink)
+            for ((emoji, n) in reactions.groupingBy { it.emoji }.fold(0) { n, r -> n + r.count }) Text(if (n > 1) "$emoji $n" else emoji, style = MaterialTheme.typography.bodyMedium, color = room.ink)
         }
-        MessageMenu(menu, { menu = false }, m, reactions.firstOrNull { it.mine }?.emoji, source, onReact, onMore, onSelect = { selecting = true }, onReply, onForward, onDelete)
+        MessageMenu(menu, { menu = false }, m, reactions.firstOrNull { it.mine }?.emoji, source, onReact, onMore, onReactThere, onSelect = { selecting = true }, onReply, onForward, onDelete)
         }
         if (m.delivery == Delivery.FAILED) {
             Text(
@@ -468,7 +471,7 @@ private fun words(text: String, source: Source, ink: Color, onReveal: (() -> Uni
 /** What holding a message offers. [onReact] is null while this chat cannot be answered. */
 @Composable
 private fun MessageMenu(
-    open: Boolean, close: () -> Unit, m: Message, mine: String?, source: Source, onReact: ((String) -> Unit)?, onMore: () -> Unit, onSelect: () -> Unit,
+    open: Boolean, close: () -> Unit, m: Message, mine: String?, source: Source, onReact: ((String) -> Unit)?, onMore: () -> Unit, onReactThere: (() -> Unit)?, onSelect: () -> Unit,
     onReply: () -> Unit, onForward: () -> Unit, onDelete: () -> Unit,
 ) {
     val room = LocalRoom.current
@@ -487,7 +490,8 @@ private fun MessageMenu(
                 "${appName(source).replaceFirstChar(Char::uppercase)} gets just the emoji.",
                 Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall, color = room.quiet,
             )
-        } else Text(
+        } else if (onReactThere != null) DropdownMenuItem({ Text("React in Discord") }, { close(); onReactThere() })
+        else Text(
             "You can react from here once their next message arrives.",
             Modifier.padding(horizontal = 16.dp, vertical = 8.dp).widthIn(max = 260.dp), style = MaterialTheme.typography.bodySmall, color = room.quiet,
         )

@@ -12,8 +12,14 @@ One Android inbox for texts, Messenger, Discord and (switch it on in Settings) T
 | RCS, Messenger, Discord, Teams | Their notifications, from install onwards; older Messenger and Discord chats from an export file | Through the notification's own inline reply |
 
 There are no logins. Messenger and Teams offer no usable API for personal chats, and Discord bans
-accounts used through unofficial clients, so Textris only uses what Android already shows you.
-It has no `INTERNET` permission: messages are stored on the phone and cannot be sent elsewhere by it.
+accounts used through unofficial clients, so Textris mostly uses what Android already shows you. The one
+exception is [a Discord server of yours](#your-discord-server).
+
+## What goes online
+
+Only Discord, only if you set it up, and only to read. Everything else stays on the phone. That is held to in three places:
+`network_security.xml` has Android itself refuse a secure connection to anyone else and every unencrypted one,
+`DiscordApi` turns down any other address, and it turns down any request that is not a `GET`.
 
 What follows from that:
 
@@ -28,6 +34,15 @@ What follows from that:
   you like: switched off completely, their messages never reach Textris.
 
 On an unfolded phone, a chat's ⋮ menu has **Open Messenger beside** (or Discord, and so on). It puts the real app in the other half of the screen, for reactions, edits, calls and anything else only it can do.
+
+## Your Discord server
+
+Settings > Your Discord server shows one server's channels with their history, pictures, GIFs, edits and reactions, and new messages as
+they are written while Textris is open. It reads through a bot that you make yourself, so its token is the only
+thing needed; it is kept encrypted on the phone. The bot asks only for View Channels and Read Message History.
+
+The bot never writes. Replies go through Discord's own notification while there is one, as you. Otherwise your words are copied and Discord opens
+at that channel, which is also where reactions are made. Alerts still come from Discord's notifications. Direct messages are out of a bot's reach and work as before.
 
 ## Older messages
 
@@ -125,6 +140,7 @@ Settings > Apps > Textris > three dots > **Allow restricted settings**, then try
 - [android-smsmms](https://github.com/klinker41/android-smsmms) by Jacob Klinker, packing group texts and pictures (Apache 2.0)
 - [Coil](https://github.com/coil-kt/coil), image loading and video thumbnails (Apache 2.0)
 - [Media3 ExoPlayer](https://github.com/androidx/media), playing videos and recordings (Apache 2.0)
+- [OkHttp](https://github.com/square/okhttp) by Square, the line to Discord (Apache 2.0), used as [Discord's documentation](https://github.com/discord/discord-api-docs) describes
 - [Konfetti](https://github.com/DanielMartinus/Konfetti) by Dion Segijn, everything that rains down (ISC)
 - [compose-tetris](https://github.com/vitaviva/compose-tetris) by fundroid, the rules of the hidden game (MIT)
 - [Retro Grid](https://magicui.design/docs/components/retro-grid) from Magic UI, redrawn for Compose (MIT)

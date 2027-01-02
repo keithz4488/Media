@@ -75,6 +75,7 @@ class ParlorViewModel(application: Application) : AndroidViewModel(application) 
     private val dao = app.store.dao
     val prefs = app.prefs
     val history = app.history
+    val discord get() = app.discord
 
     private val query = MutableStateFlow("")
     private val showArchived = MutableStateFlow(false)
@@ -116,11 +117,17 @@ class ParlorViewModel(application: Application) : AndroidViewModel(application) 
     fun open(id: String?) {
         depth.value = PAGE
         openChat.value = id
+        if (id != null) viewModelScope.launch { app.discord.refresh(id) }
     }
+
+    private var older: Job? = null
 
     fun loadOlder() {
         val loaded = chat.value?.messages?.size ?: return
         if (loaded >= depth.value) depth.value += PAGE
+        else chat.value?.conversation?.takeIf { it.channel != null }?.let { c ->
+            if (older?.isActive != true) older = viewModelScope.launch { app.discord.older(c.id) }
+        }
     }
 
     /** The chat on screen needs no alert. */

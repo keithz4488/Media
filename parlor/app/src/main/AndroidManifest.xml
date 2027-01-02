@@ -2,10 +2,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Deliberately no INTERNET permission: this app holds every conversation you have, and
-         without it Android itself guarantees none of them can be sent anywhere by this app. -->
-    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
-    <!-- The video player would like to know which network it is on. It only plays what is on the phone. -->
+    <!-- Only to read your Discord server. This app holds every conversation you have, so
+         network_security.xml has Android refuse connections to anywhere else, and DiscordApi only ever asks. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- The video player would like to know which network it is on. It manages without. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
     <uses-permission android:name="android.permission.READ_SMS" />
     <uses-permission android:name="android.permission.SEND_SMS" />
@@ -37,6 +37,7 @@
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
+        android:networkSecurityConfig="@xml/network_security"
         android:supportsRtl="true"
         android:theme="@style/Theme.Parlor">
 

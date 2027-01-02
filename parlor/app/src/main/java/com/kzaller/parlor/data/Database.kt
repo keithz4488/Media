@@ -39,6 +39,8 @@ data class Conversation(
     @ColumnInfo(defaultValue = "0") val mutedUntil: Long = 0,
     /** Typed but not sent. */
     @ColumnInfo(defaultValue = "") val draft: String = "",
+    /** Discord's id for it, if this is a channel your bot reads. */
+    val channel: String? = null,
 )
 
 val Conversation.name get() = nickname ?: title
@@ -75,6 +77,8 @@ data class Message(
     val reactsTo: Long? = null,
     /** Everything in the message besides words, when there is more to it than the one picture in [attachment]. See [parts]. */
     val media: String? = null,
+    /** How many of each, where only that is known. See [tallies]. */
+    val reactions: String? = null,
 )
 
 enum class Stage { WAITING, SENDING, /** Its time came and it could not go. */ MISSED, /** Textris was stopped halfway, so it may have gone. */ UNSURE }
@@ -272,6 +276,29 @@ interface ParlorDao {
     @Query("UPDATE messages SET text = '', attachment = NULL, media = NULL, sender = NULL WHERE hidden = 1 AND at < :before")
     suspend fun wipeHidden(before: Long)
 
+    @Query("SELECT * FROM conversations WHERE channel = :channel LIMIT 1")
+    suspend fun byChannel(channel: String): Conversation?
+
+    @Query("SELECT * FROM conversations WHERE source = 'DISCORD' AND channel IS NULL AND id LIKE '%' || :channel || '%' ORDER BY id LIKE '%:chat:%' DESC LIMIT 1")
+    suspend fun discordNamed(channel: String): Conversation?
+
+    @Query("SELECT providerKey FROM messages WHERE conversationId = :id AND providerKey LIKE 'file:discord:%' ORDER BY at DESC LIMIT 1")
+    suspend fun newestFrom(id: String): String?
+
+    @Query("SELECT providerKey FROM messages WHERE conversationId = :id AND providerKey LIKE 'file:discord:%' ORDER BY at LIMIT 1")
+    suspend fun oldestFrom(id: String): String?
+
+    @Query("SELECT * FROM messages WHERE conversationId = :id AND providerKey LIKE 'file:discord:%' AND hidden = 0 AND at BETWEEN :from AND :to")
+    suspend fun fromDiscord(id: String, from: Long, to: Long): List<Message>
+
+    @Query("SELECT * FROM messages WHERE conversationId = :id AND fromMe = :fromMe AND at BETWEEN :from AND :to")
+    suspend fun near(id: String, fromMe: Boolean, from: Long, to: Long): List<Message>
+
+    /** Seen only in Discord's notifications. */
+    @Query("""SELECT m.* FROM conversations c CROSS JOIN messages m ON m.conversationId = c.id WHERE c.source = 'DISCORD' AND c.channel IS NULL
+        AND m.notifKey IS NOT NULL AND m.providerKey IS NULL AND m.at BETWEEN :from AND :to""")
+    suspend fun discordNotified(from: Long, to: Long): List<Message>
+
     @Insert suspend fun insert(scheduled: Scheduled): Long
 
     @Query("SELECT * FROM scheduled WHERE conversationId = :id ORDER BY at DESC, id DESC")
@@ -310,11 +337,17 @@ interface ParlorDao {
     @Query("DELETE FROM conversations") suspend fun deleteConversations()
 }
 
-@Database(entities = [Conversation::class, Message::class, Scheduled::class], version = 4, exportSchema = false)
+@Database(entities = [Conversation::class, Message::class, Scheduled::class], version = 5, exportSchema = false)
 abstract class ParlorDatabase : RoomDatabase() {
     abstract fun dao(): ParlorDao
 
     companion object {
+        val TO_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE conversations ADD COLUMN channel TEXT")
+                db.execSQL("ALTER TABLE messages ADD COLUMN reactions TEXT")
+            }
+        }
         val TO_4 = object : Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE messages ADD COLUMN media TEXT")

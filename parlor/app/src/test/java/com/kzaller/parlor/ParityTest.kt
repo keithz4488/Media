@@ -53,7 +53,7 @@ class ParityTest {
             db.execSQL("INSERT INTO messages VALUES (1,'a','Ana','hi',5,0,'RECEIVED',NULL,'sms:1',NULL)")
             db.version = 1
         }
-        val db = Room.databaseBuilder(context, ParlorDatabase::class.java, "old.db").addMigrations(ParlorDatabase.TO_2, ParlorDatabase.TO_3, ParlorDatabase.TO_4).allowMainThreadQueries().build()
+        val db = Room.databaseBuilder(context, ParlorDatabase::class.java, "old.db").addMigrations(ParlorDatabase.TO_2, ParlorDatabase.TO_3, ParlorDatabase.TO_4, ParlorDatabase.TO_5).allowMainThreadQueries().build()
         val row = db.dao().inbox().first().single()
         assertEquals("Ana", row.conversation.name); assertTrue(row.conversation.pinned); assertEquals(1, row.unread)
         assertEquals("hi", db.dao().watchMessages("a", 10).first().single().text)
@@ -81,9 +81,17 @@ class ParityTest {
             db.execSQL("CREATE INDEX index_messages_conversationId_at ON messages (conversationId, at)")
             db.execSQL("CREATE UNIQUE INDEX index_messages_providerKey ON messages (providerKey)")
             db.execSQL("CREATE UNIQUE INDEX index_messages_notifKey ON messages (notifKey)")
+            val made = db.rawQuery("SELECT sql FROM sqlite_master WHERE name = 'conversations'", null).use { it.moveToFirst(); it.getString(0) }
+            val columns = db.rawQuery("SELECT * FROM conversations LIMIT 0", null).use { it.columnNames.filter { c -> c != "channel" }.joinToString() }
+            db.execSQL(made.replace("conversations", "c").replace(", `channel` TEXT", ""))
+            db.execSQL("INSERT INTO c SELECT $columns FROM conversations")
+            db.execSQL("DROP TABLE conversations")
+            db.execSQL("ALTER TABLE c RENAME TO conversations")
+            db.execSQL("CREATE INDEX index_conversations_smsThreadId ON conversations (smsThreadId)")
+            db.execSQL("CREATE INDEX index_conversations_lastAt ON conversations (lastAt)")
             db.version = 3
         }
-        val db = Room.databaseBuilder(context, ParlorDatabase::class.java, name).addMigrations(ParlorDatabase.TO_2, ParlorDatabase.TO_3, ParlorDatabase.TO_4).allowMainThreadQueries().build()
+        val db = Room.databaseBuilder(context, ParlorDatabase::class.java, name).addMigrations(ParlorDatabase.TO_2, ParlorDatabase.TO_3, ParlorDatabase.TO_4, ParlorDatabase.TO_5).allowMainThreadQueries().build()
         assertEquals("half a", db.dao().conversation("a")!!.draft)
         assertEquals(listOf("content://mms/part/7"), db.dao().message(1)!!.parts.map { it.uri })
         assertEquals(1L, db.dao().message(2)!!.reactsTo)

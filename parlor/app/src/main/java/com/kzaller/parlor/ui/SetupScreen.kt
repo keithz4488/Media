@@ -65,6 +65,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.kzaller.parlor.R
+import com.kzaller.parlor.data.DiscordState
 import com.kzaller.parlor.data.Source
 
 data class SetupState(
@@ -79,6 +80,7 @@ data class SetupState(
     val hideOriginals: Boolean = false,
     val history: ImportState = ImportState.Idle,
     val extras: Boolean = true,
+    val discord: DiscordState = DiscordState(),
 )
 
 class SetupActions(
@@ -95,6 +97,7 @@ class SetupActions(
     val setHideOriginals: (Boolean) -> Unit = {},
     val setExtras: (Boolean) -> Unit = {},
     val pickHistory: () -> Unit = {},
+    val discord: DiscordActions = DiscordActions(),
     val dismissHistory: () -> Unit = {},
 )
 
@@ -127,7 +130,7 @@ fun SetupScreen(state: SetupState, actions: SetupActions) {
         ) {
             Column(Modifier.widthIn(max = 560.dp).padding(horizontal = 20.dp)) {
                 if (state.welcome) Text(
-                    "$name gathers your texts, Messenger and Discord into one inbox. It has no internet access, so your messages stay on this phone.",
+                    "$name gathers your texts, Messenger and Discord into one inbox. Your messages stay on this phone: it only ever goes online to read from Discord, if you set that up.",
                     Modifier.padding(top = 24.dp), style = MaterialTheme.typography.bodyLarge, color = room.quiet,
                 )
 
@@ -157,6 +160,8 @@ fun SetupScreen(state: SetupState, actions: SetupActions) {
                 for (s in Source.entries) Toggle(s.label, null, s in state.sources, s) { actions.setSource(s, it) }
 
                 if (!state.welcome) {
+                    Section("Your Discord server")
+                    DiscordSetup(state.discord, actions.discord)
                     Section("Older messages")
                     History(state.history, actions)
                     Section("Alerts")
@@ -214,7 +219,7 @@ private fun Access(title: String, body: String, allowed: Boolean, onAllow: () ->
 }
 
 @Composable
-private fun Pill(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+internal fun Pill(label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val lamp = LocalRoom.current.home
     Box(
         modifier.heightIn(min = 48.dp).clip(gameShape(2, 4.dp)).background(lamp.bubble).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 22.dp),
@@ -223,7 +228,7 @@ private fun Pill(label: String, modifier: Modifier = Modifier, onClick: () -> Un
 }
 
 @Composable
-private fun Toggle(title: String, body: String?, on: Boolean, source: Source?, onChange: (Boolean) -> Unit) {
+internal fun Toggle(title: String, body: String?, on: Boolean, source: Source?, onChange: (Boolean) -> Unit) {
     val room = LocalRoom.current
     val lamp = room.lamp(source)
     Row(

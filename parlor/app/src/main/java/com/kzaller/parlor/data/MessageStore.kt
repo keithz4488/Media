@@ -2,6 +2,7 @@ package com.kzaller.parlor.data
 
 import androidx.room.withTransaction
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlin.math.abs
 
 /** The one place messages are written, whichever route they arrived by. */
 class MessageStore(private val db: ParlorDatabase) {
@@ -38,6 +39,30 @@ class MessageStore(private val db: ParlorDatabase) {
         dao.update(joined)
         moved.tryEmit(group.id to seen.id)
         return joined
+    }
+
+    /** [channel], read by the bot, goes on as [seen], which notifications started and replies go by. */
+    suspend fun join(channel: Conversation, seen: Conversation): Conversation {
+        dao.moveMessages(channel.id, seen.id)
+        dao.moveScheduled(channel.id, seen.id)
+        val one = seen.copy(
+            title = channel.title, isGroup = true, channel = channel.channel, readAt = maxOf(seen.readAt, channel.readAt), pinned = seen.pinned || channel.pinned,
+            archived = seen.archived && channel.archived, nickname = seen.nickname ?: channel.nickname, mutedUntil = maxOf(seen.mutedUntil, channel.mutedUntil), draft = seen.draft.ifEmpty { channel.draft },
+        )
+        dao.deleteConversation(channel.id)
+        dao.update(one)
+        moved.tryEmit(channel.id to seen.id)
+        return one
+    }
+
+    /**
+     * The same Discord message, come the other way. A notification leaves out formatting and describes pictures in
+     * words, so failing the same words, the same second will do.
+     */
+    suspend fun sameOnDiscord(id: String, fromMe: Boolean, text: String, at: Long, fromNotification: Boolean): Message? {
+        val near = dao.near(id, fromMe, at - MATCH_WINDOW_MS, at + MATCH_WINDOW_MS).filter { (if (fromNotification) it.notifKey else it.providerKey) == null }
+        val words = plain(text)
+        return near.filter { plain(it.text) == words }.minByOrNull { abs(it.at - at) } ?: near.filter { !fromMe && abs(it.at - at) < 1_000 }.minByOrNull { abs(it.at - at) }
     }
 
     /** Drops messages in [from] that [to] also has, keeping the sender's name, which only notifications know. */
@@ -160,6 +185,10 @@ class MessageStore(private val db: ParlorDatabase) {
 
     companion object {
         const val MATCH_WINDOW_MS = 2 * 60_000L
+
+        private val dressing = Regex("[*_~`|>\\s]+")
+        /** Just the words, without formatting or what is being answered. */
+        fun plain(text: String) = Replies.body(text).replace(dressing, " ").trim().lowercase()
 
         fun likePattern(query: String): String =
             "%" + query.trim().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"

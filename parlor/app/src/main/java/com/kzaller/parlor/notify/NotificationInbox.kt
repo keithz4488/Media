@@ -23,6 +23,7 @@ import com.kzaller.parlor.data.Source
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.security.MessageDigest
 
@@ -33,6 +34,8 @@ class NotificationInbox(
     private val sms: SmsSync,
     private val prefs: Prefs,
     private val alerts: Alerts,
+    /** Fetches what is new in a Discord channel, if the bot reads it. */
+    private val catchUp: suspend (String) -> Unit = {},
 ) {
     private val dao = store.dao
     private val groups = RcsGroups(store)
@@ -56,6 +59,9 @@ class NotificationInbox(
         }
         saveAvatar(conversation, parsed.avatar)
 
+        // The bot's copy is the better one: whole, and with its pictures.
+        if (conversation.channel != null) withTimeoutOrNull(8_000) { runCatching { catchUp(conversation.channel) } }
+
         val fresh = mutableListOf<ParsedMessage>()
         for (m in parsed.messages) {
             val notifKey = digest(conversation.id, m.at.toString(), m.sender.orEmpty(), m.text)
@@ -66,6 +72,10 @@ class NotificationInbox(
                 continue
             }
             fresh += m
+            if (conversation.channel != null) {
+                val same = store.sameOnDiscord(conversation.id, m.fromMe, m.text, m.at, fromNotification = true)
+                if (same != null) { dao.update(same.copy(notifKey = notifKey)); continue }
+            }
             store.ingest(
                 Message(
                     conversationId = conversation.id,
@@ -114,7 +124,8 @@ class NotificationInbox(
         val id = if (source == Source.TEXTS && dao.conversation(named)?.let { it.isGroup != p.isGroup } == true) "$named:${if (p.isGroup) "group" else "person"}" else named
         val existing = dao.conversation(id)
         if (existing != null) {
-            if (existing.title == p.title) return existing
+            // A channel keeps the name the server gives it.
+            if (existing.title == p.title || existing.channel != null) return existing
             return existing.copy(title = p.title).also { dao.update(it) }
         }
         // History brought in from a file: matched by the chat's own number, or else by a name only it has.

@@ -11,6 +11,7 @@ import coil.decode.ImageDecoderDecoder
 import coil.decode.VideoFrameDecoder
 import com.kzaller.parlor.data.Attachments
 import com.kzaller.parlor.data.Contacts
+import com.kzaller.parlor.data.DiscordServer
 import com.kzaller.parlor.data.HistoryImport
 import com.kzaller.parlor.data.MessageStore
 import com.kzaller.parlor.data.ParlorDatabase
@@ -30,18 +31,21 @@ import kotlinx.coroutines.launch
 class ParlorApplication : Application(), ImageLoaderFactory {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val prefs by lazy { Prefs(this) }
-    val store by lazy { MessageStore(Room.databaseBuilder(this, ParlorDatabase::class.java, "parlor.db").addMigrations(ParlorDatabase.TO_2, ParlorDatabase.TO_3, ParlorDatabase.TO_4).build()) }
+    val store by lazy { MessageStore(Room.databaseBuilder(this, ParlorDatabase::class.java, "parlor.db").addMigrations(ParlorDatabase.TO_2, ParlorDatabase.TO_3, ParlorDatabase.TO_4, ParlorDatabase.TO_5).build()) }
     val contacts by lazy { Contacts(this) }
     val sms by lazy { SmsSync(this, store, contacts, prefs) }
-    val notifications by lazy { NotificationInbox(this, store, sms, prefs, alerts) }
+    val notifications by lazy { NotificationInbox(this, store, sms, prefs, alerts, discord::catchUp) }
+    val discord by lazy { DiscordServer(this, store, prefs, scope) }
     val alerts by lazy { Alerts(this, store, prefs) }
     val history by lazy { HistoryImport(this, store, prefs) }
     val sender by lazy { Sender(this, store, notifications, files, sms::recipients) }
     val scheduler by lazy { Scheduler(this, store, notifications, sender, alerts) }
-    val files by lazy { Attachments(this) }
+    val files by lazy { Attachments(this) { address, to -> discord.api.download(address, to) } }
 
     /** So GIFs move, and videos show a frame of themselves. */
-    override fun newImageLoader() = ImageLoader.Builder(this).components { add(ImageDecoderDecoder.Factory()); add(VideoFrameDecoder.Factory()) }.build()
+    override fun newImageLoader() = ImageLoader.Builder(this).components { add(ImageDecoderDecoder.Factory()); add(VideoFrameDecoder.Factory()) }
+        // Discord's pictures, and nothing else, come from the internet.
+        .callFactory { discord.api.http }.respectCacheHeaders(false).build()
 
     private var observing = false
     private var pendingSync: Job? = null
@@ -96,5 +100,6 @@ class ParlorApplication : Application(), ImageLoaderFactory {
         prefs.lastSmsId = -1
         prefs.lastMmsId = -1
         startTexts()
+        discord.again()
     }
 }

@@ -1,9 +1,13 @@
 package com.kzaller.parlor.data
 
+/** A short silent clip that plays by itself, which is what a GIF on Discord really is. */
+const val GIF = "video/x-gif"
+
 /** A picture, video, recording, contact card or file inside a message. */
 data class Part(val type: String, val uri: String) {
     val isImage get() = type.startsWith("image/")
     val isVideo get() = type.startsWith("video/")
+    val isGif get() = type == GIF
     val isAudio get() = type.startsWith("audio/") || type == "application/ogg"
     val isCard get() = type == "text/x-vcard" || type == "text/vcard"
 }
@@ -28,6 +32,7 @@ val Message.label: String
         return when {
             parts.size > 1 && parts.all { it.isImage } -> "${parts.size} photos"
             first.isImage -> "Photo"
+            first.isGif -> "GIF"
             first.isVideo -> "Video"
             first.isAudio -> "Audio message"
             first.isCard -> "Contact card"

@@ -72,6 +72,14 @@ import com.kzaller.parlor.data.only
 import com.kzaller.parlor.data.parts
 import com.kzaller.parlor.data.readCard
 import com.kzaller.parlor.data.views
+import android.view.LayoutInflater
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import com.kzaller.parlor.ParlorApplication
+import com.kzaller.parlor.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -103,16 +111,16 @@ internal fun MediaParts(m: Message, ink: Color, accent: Color, onMenu: () -> Uni
 @kotlin.OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun Tile(m: Message, p: Part, modifier: Modifier, n: Int, of: Int, onMenu: () -> Unit, onLove: (() -> Unit)?, onView: (Message) -> Unit) {
-    val what = if (p.isVideo) "Video" else "Photo"
+    val what = if (p.isGif) "GIF" else if (p.isVideo) "Video" else "Photo"
     val name = (if (m.fromMe) "$what you sent" else "$what from ${m.sender ?: "them"}") + if (of > 1) ", $n of $of" else ""
     Box(
         modifier.then(if (p.isVideo) Modifier.background(Color(0xFF1B1B20)) else Modifier)
             .combinedClickable(onLongClickLabel = "Message options", onLongClick = onMenu, onDoubleClick = onLove, onClickLabel = if (p.isVideo) "Play" else "View photo") { onView(m.only(p)) },
         contentAlignment = Alignment.Center, propagateMinConstraints = true,
     ) {
-        AsyncImage(p.uri, name, contentScale = ContentScale.Crop)
+        if (p.isGif && playful()) Loop(p.uri, name) else AsyncImage(p.still, name, contentScale = ContentScale.Crop)
         // Its own box, or it would be stretched to the size of the picture.
-        if (p.isVideo) Box(contentAlignment = Alignment.Center) {
+        if (p.isVideo && !(p.isGif && playful())) Box(contentAlignment = Alignment.Center) {
             Box(Modifier.size(56.dp).background(Color.Black.copy(alpha = 0.55f), CircleShape), contentAlignment = Alignment.Center) {
                 Icon(Icons.Rounded.PlayArrow, null, Modifier.size(34.dp), tint = Color.White)
             }
@@ -165,8 +173,43 @@ internal object Listening {
     }
 }
 
+/** A video on Discord gets its first picture made there, which beats fetching the whole thing for one. */
+internal val Part.still get() = if (isVideo && uri.startsWith(CDN)) uri.replaceFirst(CDN, "https://media.discordapp.net/attachments/").replaceFirst("#", "?format=webp#") else uri
+private const val CDN = "https://cdn.discordapp.com/attachments/"
+
+/** Plays what is on the phone, or on Discord. */
+@OptIn(UnstableApi::class)
+private fun film(context: Context) = ExoPlayer.Builder(context).apply {
+    (context.applicationContext as? ParlorApplication)?.let { app ->
+        setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(app, OkHttpDataSource.Factory { app.discord.api.http.newCall(it) })))
+    }
+}
+
+/** A GIF: silent, and round and round. */
+@OptIn(UnstableApi::class)
+@Composable
+private fun Loop(uri: String, name: String) {
+    val context = LocalContext.current
+    val film = remember(uri) {
+        film(context.applicationContext).build().apply {
+            volume = 0f
+            repeatMode = Player.REPEAT_MODE_ALL
+            setMediaItem(MediaItem.fromUri(uri))
+            prepare()
+            playWhenReady = true
+        }
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { film.pause() }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { film.play() }
+    DisposableEffect(film) { onDispose { film.release() } }
+    AndroidView(
+        { (LayoutInflater.from(it).inflate(R.layout.loop, null) as PlayerView).apply { player = film } },
+        Modifier.size(260.dp, 200.dp).semantics { contentDescription = name },
+    )
+}
+
 /** Pauses for calls and other apps, and when the earphones come out. */
-private fun player(context: Context, uri: String, kind: Int) = ExoPlayer.Builder(context).build().apply {
+private fun player(context: Context, uri: String, kind: Int) = film(context).build().apply {
     setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(kind).build(), true)
     setHandleAudioBecomingNoisy(true)
     setMediaItem(MediaItem.fromUri(uri))
@@ -182,6 +225,7 @@ internal fun StopListening() {
 }
 
 private suspend fun lengthOf(context: Context, uri: String): Long = withContext(Dispatchers.IO) {
+    if (uri.startsWith("https:")) return@withContext 0
     val reader = MediaMetadataRetriever()
     try {
         val address = Uri.parse(uri)

@@ -2,6 +2,8 @@ package com.kzaller.parlor
 
 import com.kzaller.parlor.data.Route
 import android.content.ClipData
+import android.content.ClipboardManager
+import com.kzaller.parlor.ui.DiscordActions
 import androidx.lifecycle.lifecycleScope
 import com.kzaller.parlor.data.Message
 import com.kzaller.parlor.data.Part
@@ -100,6 +102,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        vm.discord.live(true)
+    }
+
+    override fun onStop() {
+        vm.discord.live(false)
+        super.onStop()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         openFrom(intent)
@@ -137,6 +149,7 @@ class MainActivity : ComponentActivity() {
         val theme by vm.prefs.theme.collectAsStateWithLifecycle()
         val alerts by vm.prefs.alerts.collectAsStateWithLifecycle()
         val hideOriginals by vm.prefs.hideOriginals.collectAsStateWithLifecycle()
+        val discord by vm.discord.state.collectAsStateWithLifecycle()
         val history by vm.history.state.collectAsStateWithLifecycle()
         var alertsAllowed by remember { mutableStateOf(alertsAllowed()) }
         var texts by remember { mutableStateOf(textsAllowed()) }
@@ -165,7 +178,7 @@ class MainActivity : ComponentActivity() {
         if (!onboarded || settings) {
             BackHandler(settings) { settings = false }
             SetupScreen(
-                SetupState(!onboarded, texts, notifications, sources, clearOriginals, theme, alertsAllowed, alerts, hideOriginals, history, LocalPlay.current.on),
+                SetupState(!onboarded, texts, notifications, sources, clearOriginals, theme, alertsAllowed, alerts, hideOriginals, history, LocalPlay.current.on, discord),
                 SetupActions(
                     done = { if (onboarded) settings = false else vm.prefs.finishOnboarding() },
                     allowTexts = { askTexts.launch(textPermissions) },
@@ -179,6 +192,11 @@ class MainActivity : ComponentActivity() {
                     setAlerts = vm.prefs::setAlerts,
                     setHideOriginals = vm.prefs::setHideOriginals, setExtras = vm.prefs::setExtras,
                     pickHistory = { launch { pickHistory.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/json", "application/octet-stream")) } },
+                    discord = DiscordActions(
+                        connect = { vm.discord.connect(it) }, disconnect = { vm.discord.disconnect() }, check = { vm.discord.check() },
+                        choose = { vm.discord.choose(it) }, setRoom = { id, on -> vm.discord.setRoom(id, on) },
+                        open = { launch { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(it))) } },
+                    ),
                     dismissHistory = { vm.history.dismiss() },
                 ),
             )
@@ -254,24 +272,26 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun Chat(state: ChatState, sideBySide: Boolean) {
         val id = state.conversation.id
+        val discord by vm.discord.state.collectAsStateWithLifecycle()
         key(id) {
             val mic = remember { if (packageManager.hasSystemFeature(PackageManager.FEATURE_MICROPHONE)) vm.mic(state.conversation) else null }
             ChatScreen(
                 state,
                 ChatActions(
                     back = if (sideBySide) null else ({ vm.open(null) }),
-                    send = { if (state.route == Route.HAND_OVER) launch { startActivity(vm.handOver(state.conversation, it)) } else vm.send(id, it) }, react = { m, emoji -> vm.react(id, m, emoji) }, attach = vm::attach,
+                    send = { if (state.route == Route.HAND_OVER) handOver(state.conversation, it, sideBySide) else vm.send(id, it) }, react = { m, emoji -> vm.react(id, m, emoji) }, attach = vm::attach,
                     sendFile = { text, file -> vm.sendFile(state.conversation, text, file)?.let { launch { startActivity(it) } } }, retry = { vm.retry(it) },
                     openOriginal = { openOriginal(state.conversation) }, openBeside = if (sideBySide) ({ openBeside(state.conversation) }) else null,
                     seen = { vm.markRead(id) }, favorite = { vm.setPinned(id, it) }, loadOlder = vm::loadOlder,
                     draft = { vm.saveDraft(id, it) }, carried = { vm.carriedTo(id) }, find = { vm.find(id, it) }, reach = { vm.reach(it) },
                     pictures = { vm.pictures(id) }, targets = { vm.targets(id) }, forward = { to, m -> vm.forward(to, m) },
                     share = ::share, save = ::saveToGallery, delete = { vm.delete(it) }, mute = { vm.mute(id, it) }, rename = { vm.rename(id, it) },
+                    inDiscord = if (state.conversation.channel != null && discord.connected) ({ openChannel(state.conversation, it, sideBySide) }) else null,
                     openPart = ::openPart, mic = mic,
                     later = LaterActions(
                         { text, at -> vm.schedule(id, text, at) }, { which, text, at -> vm.reschedule(which, text, at) }, { vm.unschedule(it) },
                         // Once the other app has it, it is no longer ours to send.
-                        { s -> if (state.route == Route.HAND_OVER) launch { startActivity(vm.handOver(state.conversation, s.text)); vm.unschedule(s.id) } else vm.sendNow(s.id) },
+                        { s -> if (state.route == Route.HAND_OVER) { if (handOver(state.conversation, s.text, sideBySide)) vm.unschedule(s.id) } else vm.sendNow(s.id) },
                     ),
                     call = state.conversation.address?.takeIf { state.conversation.source == Source.TEXTS && !state.conversation.isGroup && !isRcsGroup(it) }
                         ?.let { number -> { launch { startActivity(Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", number, null))) } } },
@@ -310,6 +330,7 @@ class MainActivity : ComponentActivity() {
 
     /** Straight to the chat when its notification told us how, otherwise to the app itself. */
     private fun openOriginal(c: Conversation) {
+        if (openChannel(c)) return
         val direct = vm.contentIntentFor(c.id)
         if (direct != null) {
             val options = if (Build.VERSION.SDK_INT >= 34) ActivityOptions.makeBasic()
@@ -335,7 +356,24 @@ class MainActivity : ComponentActivity() {
      * In the other half of the screen. Where a notification leads cannot be told to open there, so the app itself goes
      * there first, and the chat then opens in it.
      */
-    private fun openBeside(c: Conversation) = launch {
+    private fun openBeside(c: Conversation) { if (!openChannel(c, beside = true)) openAppBeside(c) }
+
+    /** Discord, at this channel, or at one message in it. False if this is not a channel the bot reads. */
+    private fun openChannel(c: Conversation, m: Message? = null, beside: Boolean = false): Boolean {
+        val there = Intent(Intent.ACTION_VIEW, Uri.parse(vm.discord.link(c, m) ?: return false)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (beside) there.addFlags(Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)
+        return runCatching { startActivity(Intent(there).setPackage(Source.DISCORD.packages.first())) }.isSuccess || launch { startActivity(there) }
+    }
+
+    /** A channel's link cannot carry words, so they go by way of the clipboard. */
+    private fun handOver(c: Conversation, text: String, beside: Boolean): Boolean {
+        if (vm.discord.link(c) == null) return launch { startActivity(vm.handOver(c, text)) }
+        getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Message", text))
+        Toast.makeText(this, "Copied. Paste it in Discord to send.", Toast.LENGTH_LONG).show()
+        return openChannel(c, beside = beside)
+    }
+
+    private fun openAppBeside(c: Conversation) = launch {
         val beside = Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT or Intent.FLAG_ACTIVITY_NEW_TASK
         val text = texting(c)
         startActivity((text ?: appOf(c) ?: throw ActivityNotFoundException()).addFlags(beside))
@@ -375,11 +413,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun launch(start: () -> Unit) {
+    private fun launch(start: () -> Unit): Boolean {
         try {
             start()
+            return true
         } catch (e: ActivityNotFoundException) {
             Toast.makeText(this, "No app on this phone can do that", Toast.LENGTH_SHORT).show()
+            return false
         }
     }
 }
