@@ -2,8 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Only to read your Discord server. This app holds every conversation you have, so
-         network_security.xml has Android refuse connections to anywhere else, and DiscordApi only ever asks. -->
+    <!-- Only for your Discord server. This app holds every conversation you have, so
+         network_security.xml has Android refuse connections to anywhere else, and DiscordApi only reads and reacts. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- The video player would like to know which network it is on. It manages without. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />

@@ -17,9 +17,9 @@ exception is [a Discord server of yours](#your-discord-server).
 
 ## What goes online
 
-Only Discord, only if you set it up, and only to read. Everything else stays on the phone. That is held to in three places:
+Only Discord, only if you set it up, and only to read and react. Everything else stays on the phone. That is held to in three places:
 `network_security.xml` has Android itself refuse a secure connection to anyone else and every unencrypted one,
-`DiscordApi` turns down any other address, and it turns down any request that is not a `GET`.
+`DiscordApi` turns down any other address, and it turns down any request that is neither a `GET` nor the bot adding or taking back its own reaction.
 
 What follows from that:
 
@@ -39,12 +39,14 @@ On an unfolded phone, a chat's ⋮ menu has **Open Messenger beside** (or Discor
 
 Settings > Your Discord server shows one server's channels with their history, pictures, GIFs, edits and reactions, and new messages as
 they are written while Textris is open. It reads through a bot that you make yourself, so its token is the only
-thing needed; it is kept encrypted on the phone. The bot asks only for View Channels and Read Message History.
+thing needed; it is kept encrypted on the phone. The bot asks only for View Channels, Read Message History and Add Reactions.
 
 With a server connected, the rest of Discord stays out of Textris unless you turn off "Only show this server", and channels can be switched off one by one.
 
+Discord has no way for another app to react as you, so reactions made here are your bot's: give it your name and picture. **React in Discord as you** opens the message there instead.
+
 The bot never writes. Replies go through Discord's own notification while there is one, as you. Otherwise your words are copied and Discord opens
-at that channel, which is also where reactions are made. Alerts still come from Discord's notifications. Direct messages are out of a bot's reach and work as before.
+at that channel. Alerts still come from Discord's notifications. Direct messages are out of a bot's reach and work as before.
 
 ## Older messages
 

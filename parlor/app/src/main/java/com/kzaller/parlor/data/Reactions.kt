@@ -1,6 +1,6 @@
 package com.kzaller.parlor.data
 
-data class Reaction(val emoji: String, val who: String?, val mine: Boolean, val count: Int = 1)
+data class Reaction(val emoji: String, val who: String?, val mine: Boolean, val count: Int = 1, /** What Discord calls it, where that differs. */ val key: String = emoji)
 
 /** Messages newest first, with the ones that only react to another taken out and hung on it instead. */
 data class Folded(val messages: List<Message>, val reactions: Map<Long, List<Reaction>>)
@@ -46,7 +46,7 @@ object Reactions {
     fun fold(messages: List<Message>): Folded {
         val read = messages.map { if (it.delivery == Delivery.FAILED) null else if (it.reactsTo != null) it.text to null else read(it.text) }
         val hung = HashMap<Long, MutableList<Reaction>>()
-        for (m in messages) if (m.reactions != null) hung[m.id] = m.tallies.mapTo(mutableListOf()) { Reaction(it.emoji, null, it.mine, it.count) }
+        for (m in messages) if (m.reactions != null) hung[m.id] = m.tallies.mapTo(mutableListOf()) { Reaction(it.shown, null, it.mine, it.count, it.emoji) }
         if (read.all { it == null }) return Folded(messages, hung)
         val gone = HashSet<Long>()
         messages.forEachIndexed { i, m ->

@@ -19,6 +19,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.kzaller.parlor.data.Conversation
 import com.kzaller.parlor.data.Replies
+import com.kzaller.parlor.data.sameEmoji
 import com.kzaller.parlor.data.muted
 import com.kzaller.parlor.data.name
 import kotlinx.coroutines.delay
@@ -178,8 +179,11 @@ class ChatActions(
     val rename: (String?) -> Unit = {},
     /** Null when there is no number to call. */
     val call: (() -> Unit)? = null,
-    /** Opens one message in Discord. Null unless this is a channel the bot reads, where reactions are made there. */
+    /** Opens one message in Discord. Null unless this is a channel the bot reads. */
     val inDiscord: ((Message) -> Unit)? = null,
+    /** Whether the bot may react in this channel, and where to let it if not. */
+    val botReacts: Boolean = false,
+    val letBotReact: () -> Unit = {},
     /** Opens a contact card or file in whichever app handles it. */
     val openPart: (Part) -> Unit = {},
     val mic: Mic? = null,
@@ -294,9 +298,10 @@ fun ChatScreen(state: ChatState, actions: ChatActions) {
                         joinsOlder = !newDay && together(older, m),
                         joinsNewer = newer != null && sameDay(m.at, newer.at) && together(m, newer),
                         reactions = folded.reactions[m.id].orEmpty(),
-                        onReact = if (state.route == Route.HAND_OVER || actions.inDiscord != null) null else ({ actions.react(m, it) }),
+                        onReact = if (if (actions.inDiscord != null) !actions.botReacts else state.route == Route.HAND_OVER) null else ({ actions.react(m, it) }),
                         onMore = { pickFor = m },
                         onReactThere = actions.inDiscord?.let { { it(m) } },
+                        onLetReact = actions.letBotReact,
                         onRetry = { actions.retry(m.id) },
                         onOpen = actions.openOriginal,
                         flash = m.id == flash,
@@ -382,9 +387,11 @@ private fun together(a: Message, b: Message) = a.fromMe == b.fromMe && a.sender 
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Bubble(m: Message, source: Source, group: Boolean, joinsOlder: Boolean, joinsNewer: Boolean, reactions: List<Reaction>, onReact: ((String) -> Unit)?, onMore: () -> Unit, onReactThere: (() -> Unit)?, onRetry: () -> Unit, onOpen: () -> Unit,
+private fun Bubble(m: Message, source: Source, group: Boolean, joinsOlder: Boolean, joinsNewer: Boolean, reactions: List<Reaction>, onReact: ((String) -> Unit)?, onMore: () -> Unit, onReactThere: (() -> Unit)?, onLetReact: () -> Unit, onRetry: () -> Unit, onOpen: () -> Unit,
     flash: Boolean, onReply: () -> Unit, onQuote: (() -> Unit)?, onView: (Message) -> Unit, onOpenPart: (Part) -> Unit, onForward: () -> Unit, onDelete: () -> Unit,
 ) {
+    // Ones that can be tapped are bigger, so they hang lower to leave the words clear.
+    val hang = if (onReactThere != null) 28.dp else 20.dp
     var timed by remember { mutableStateOf(false) }
     var revealed by remember { mutableStateOf(false) }
     val reply = remember(m.text) { Replies.read(m.text) }
@@ -405,7 +412,7 @@ private fun Bubble(m: Message, source: Source, group: Boolean, joinsOlder: Boole
         if (group && !m.fromMe && !joinsOlder && m.sender != null) {
             Text(m.sender, Modifier.padding(start = 14.dp, bottom = 4.dp), style = MaterialTheme.typography.labelMedium, color = lamp.light)
         }
-        Box(Modifier.padding(start = if (m.fromMe) 52.dp else 0.dp, end = if (m.fromMe) 0.dp else 52.dp, bottom = if (reactions.isEmpty()) 0.dp else 20.dp)) {
+        Box(Modifier.padding(start = if (m.fromMe) 52.dp else 0.dp, end = if (m.fromMe) 0.dp else 52.dp, bottom = if (reactions.isEmpty()) 0.dp else hang)) {
         Column(
             Modifier.widthIn(max = 440.dp).clip(shape).background(if (big) Color.Transparent else if (m.fromMe) lamp.bubble else room.raised)
                 .then(if (flash) Modifier.border(2.dp, lamp.light, shape) else Modifier)
@@ -437,14 +444,20 @@ private fun Bubble(m: Message, source: Source, group: Boolean, joinsOlder: Boole
             }
         }
         if (reactions.isNotEmpty()) Row(
-            Modifier.align(if (m.fromMe) Alignment.BottomStart else Alignment.BottomEnd).offset(x = if (m.fromMe) 8.dp else (-8).dp, y = 20.dp).pops(reactions.size)
+            Modifier.align(if (m.fromMe) Alignment.BottomStart else Alignment.BottomEnd).offset(x = if (m.fromMe) 8.dp else (-8).dp, y = hang).pops(reactions.sumOf { it.count })
                 .background(room.ground, CircleShape).padding(2.dp).background(room.raised, CircleShape).border(1.dp, room.line, CircleShape).padding(horizontal = 8.dp, vertical = 3.dp)
-                .clearAndSetSemantics { contentDescription = reactions.joinToString { "${if (it.mine) "You" else it.who ?: "They"} reacted ${it.emoji}" } },
+                .then(if (onReactThere != null && onReact != null) Modifier else Modifier.clearAndSetSemantics { contentDescription = reactions.joinToString { "${if (it.mine) "You" else it.who ?: "They"} reacted ${it.emoji}" } }),
             horizontalArrangement = Arrangement.spacedBy(3.dp),
         ) {
-            for ((emoji, n) in reactions.groupingBy { it.emoji }.fold(0) { n, r -> n + r.count }) Text(if (n > 1) "$emoji $n" else emoji, style = MaterialTheme.typography.bodyMedium, color = room.ink)
+            for ((emoji, n) in reactions.groupingBy { it.emoji }.fold(0) { n, r -> n + r.count }) {
+                val mine = reactions.any { it.emoji == emoji && it.mine }
+                // On Discord, tapping one joins in, or takes yours back.
+                val tap = if (onReactThere == null || onReact == null) Modifier else Modifier.clip(CircleShape).background(if (mine) lamp.bubble else Color.Transparent)
+                    .clickable(onClickLabel = if (mine) "Take yours back" else "Add yours", role = Role.Button) { onReact(reactions.first { it.emoji == emoji }.key) }.padding(horizontal = 7.dp, vertical = 2.dp)
+                Text(if (n > 1) "$emoji $n" else emoji, tap, style = MaterialTheme.typography.bodyMedium, color = if (mine && onReactThere != null && onReact != null) lamp.onBubble else room.ink)
+            }
         }
-        MessageMenu(menu, { menu = false }, m, reactions.firstOrNull { it.mine }?.emoji, source, onReact, onMore, onReactThere, onSelect = { selecting = true }, onReply, onForward, onDelete)
+        MessageMenu(menu, { menu = false }, m, reactions.filter { it.mine }.map { it.emoji }, source, onReact, onMore, onReactThere, onLetReact, onSelect = { selecting = true }, onReply, onForward, onDelete)
         }
         if (m.delivery == Delivery.FAILED) {
             Text(
@@ -471,7 +484,7 @@ private fun words(text: String, source: Source, ink: Color, onReveal: (() -> Uni
 /** What holding a message offers. [onReact] is null while this chat cannot be answered. */
 @Composable
 private fun MessageMenu(
-    open: Boolean, close: () -> Unit, m: Message, mine: String?, source: Source, onReact: ((String) -> Unit)?, onMore: () -> Unit, onReactThere: (() -> Unit)?, onSelect: () -> Unit,
+    open: Boolean, close: () -> Unit, m: Message, mine: List<String>, source: Source, onReact: ((String) -> Unit)?, onMore: () -> Unit, onReactThere: (() -> Unit)?, onLetReact: () -> Unit, onSelect: () -> Unit,
     onReply: () -> Unit, onForward: () -> Unit, onDelete: () -> Unit,
 ) {
     val room = LocalRoom.current
@@ -480,21 +493,22 @@ private fun MessageMenu(
         if (onReact != null) {
             Row(Modifier.padding(horizontal = 8.dp)) {
                 for (emoji in Reactions.quick) Box(
-                    Modifier.size(44.dp).clip(CircleShape).background(if (emoji == mine) room.lamp(source).bubble else Color.Transparent)
-                        .clickable(onClickLabel = "React", role = Role.Button) { close(); if (emoji != mine) onReact(emoji) },
+                    Modifier.size(44.dp).clip(CircleShape).background(if (mine.any { sameEmoji(it, emoji) }) room.lamp(source).bubble else Color.Transparent)
+                        .clickable(onClickLabel = "React", role = Role.Button) { close(); if (onReactThere != null || emoji !in mine) onReact(emoji) },
                     contentAlignment = Alignment.Center,
                 ) { Text(emoji, fontSize = 24.sp) }
                 IconButton({ close(); onMore() }, Modifier.size(44.dp)) { Icon(Icons.Rounded.Add, "More emoji") }
             }
             Text(
-                "${appName(source).replaceFirstChar(Char::uppercase)} gets just the emoji.",
+                if (onReactThere != null) "Your bot adds it. Tap it again to take it back." else "${appName(source).replaceFirstChar(Char::uppercase)} gets just the emoji.",
                 Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall, color = room.quiet,
             )
-        } else if (onReactThere != null) DropdownMenuItem({ Text("React in Discord") }, { close(); onReactThere() })
+        } else if (onReactThere != null) DropdownMenuItem({ Text("Turn on reactions here") }, { close(); onLetReact() })
         else Text(
             "You can react from here once their next message arrives.",
             Modifier.padding(horizontal = 16.dp, vertical = 8.dp).widthIn(max = 260.dp), style = MaterialTheme.typography.bodySmall, color = room.quiet,
         )
+        if (onReactThere != null) DropdownMenuItem({ Text("React in Discord as you") }, { close(); onReactThere() })
         DropdownMenuItem({ Text("Reply") }, { close(); onReply() })
         DropdownMenuItem({ Text("Forward or share") }, { close(); onForward() })
         if (m.text.isNotEmpty()) {

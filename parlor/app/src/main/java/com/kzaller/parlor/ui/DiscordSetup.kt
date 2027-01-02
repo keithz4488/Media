@@ -61,7 +61,7 @@ internal fun DiscordSetup(state: DiscordState, actions: DiscordActions) {
             // Not saved anywhere by Android, unlike most fields: this is a password.
             var token by remember { mutableStateOf("") }
             quiet(
-                "Shows one server's channels here, with their history, pictures, edits and reactions. It works through a bot of your own that can only read. What you send still comes from you.\n\n" +
+                "Shows one server's channels here, with their history, pictures, edits and reactions. It works through a bot of your own that reads, and adds reactions for you. What you send still comes from you.\n\n" +
                     "1. Make a bot on Discord's developer page.\n2. On its Bot page, turn on Message Content Intent.\n3. Tap Reset Token there, copy the token, and paste it here. Never share it with anyone.",
             )
             link("Open Discord's developer page") { actions.open(PORTAL) }
@@ -95,6 +95,10 @@ internal fun DiscordSetup(state: DiscordState, actions: DiscordActions) {
         if (server != null) {
             Text(server.second, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.titleMedium)
             quiet(if (state.live) "Connected. New messages show up as they are written." else "Connects when $APP is open.")
+            if (!state.canReact && state.invite != null && !state.busy) {
+                quiet("To react from here, your bot needs one more permission: Add Reactions. Approve it on Discord's page, then come back.", Modifier.padding(top = 10.dp, bottom = 10.dp))
+                Pill("Turn on reactions") { actions.open(state.invite) }
+            } else if (state.canReact) quiet("Your reactions show under your bot's name. Give it your name and picture on its Bot page, and friends will know it is you.", Modifier.padding(top = 6.dp))
             Toggle("Only show this server", "Leaves your other servers and direct messages out of $APP. Discord still alerts you to them itself.", state.only, null, actions.setOnly)
             val on = state.rooms.count { it.on }
             if (state.rooms.size > 1) Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {

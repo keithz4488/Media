@@ -89,9 +89,10 @@ class DiscordTest {
                     }
                 })
                 if (request.getHeader("Authorization") != "Bot good") return MockResponse().setResponseCode(401)
+                if (request.method != "GET") return MockResponse().setResponseCode(204)
                 val body: Any = when (val p = path.removePrefix("/api/")) {
-                    "applications/@me" -> JSONObject().put("id", "77").put("flags", flags).put("owner", JSONObject().put("id", ME))
-                    "users/@me/guilds" -> JSONArray().put(JSONObject().put("id", "5").put("name", "Arcade"))
+                    "applications/@me" -> JSONObject().put("id", "77").put("flags", flags).put("owner", JSONObject().put("id", ME)).put("bot", JSONObject().put("id", "77"))
+                    "users/@me/guilds" -> JSONArray().put(JSONObject().put("id", "5").put("name", "Arcade").put("permissions", "66624"))
                     "guilds/5" -> JSONObject("""{"roles":[{"id":"31","name":"Mods"}]}""")
                     "guilds/5/channels" -> JSONArray("""[{"id":"$GENERAL","type":0,"name":"general","position":1,"last_message_id":"9"},{"id":"$STAFF","type":0,"name":"staff","position":2,"last_message_id":"9"},{"id":"3","type":4,"name":"Stuff"}]""")
                     "guilds/5/threads/active" -> JSONObject("""{"threads":[]}""")
@@ -227,6 +228,26 @@ class DiscordTest {
         assertTrue(shows(other)); assertTrue(discord.wants("dm", "Wren", null))
     }
 
+    @Test fun `the bot reacts for you, and takes it back`() = runBlocking {
+        val id = id(5)
+        rooms.getValue(GENERAL) += said(id, "look").put("reactions", JSONArray("""[{"count":3,"me":false,"emoji":{"id":"55","name":"pog"}}]"""))
+        connect()
+        assertTrue(discord.state.value.canReact)
+        until("here") { shown().isNotEmpty() }
+        val m = shown().single().id
+        fun told(what: String, emoji: JSONObject) = tell(what, JSONObject().put("message_id", id).put("channel_id", GENERAL).put("user_id", "77").put("emoji", emoji))
+        val heart = "\u2764\uFE0F"
+        assertNull(discord.react(m, heart))
+        told("MESSAGE_REACTION_ADD", JSONObject().put("name", heart))
+        until("counted once") { shown().single().reactions == "3 :pog:55\n1+ $heart" }
+        assertNull(discord.react(m, heart))
+        assertNull(discord.react(m, ":pog:55"))
+        assertEquals(listOf("PUT", "DELETE", "PUT"), asked.filter { it.method != "GET" }.map { it.method })
+        assertEquals("/api/channels/$GENERAL/messages/$id/reactions/%E2%9D%A4%EF%B8%8F/@me", asked.first { it.method == "PUT" }.requestUrl!!.encodedPath)
+        assertEquals("pog:55", asked.last { it.method == "PUT" }.requestUrl!!.pathSegments[6])
+        assertEquals(":pog:", Reactions.fold(shown()).reactions.getValue(m).first().emoji)
+    }
+
     @Test fun `a wrong token is not kept, and a missing switch is noticed`() = runBlocking {
         discord.connect("bad").join()
         assertFalse(discord.state.value.connected)
@@ -235,7 +256,7 @@ class DiscordTest {
         discord.connect("good").join()
         assertTrue(discord.state.value.connected)
         assertFalse(discord.state.value.canRead)
-        assertTrue("permissions=66560" in discord.state.value.invite!!)
+        assertTrue("permissions=66624" in discord.state.value.invite!!)
     }
 
     @Test fun `messages are read the way Discord shows them`() {
@@ -253,10 +274,14 @@ class DiscordTest {
         val http = DiscordApi({ "t" }).http
         for (bad in listOf("https://example.com/", "https://discord.com.example.com/", "https://notdiscord.com/", "http://discord.com/")) {
             val e = runCatching { http.newCall(Request.Builder().url(bad).build()).execute() }.exceptionOrNull()
-            assertTrue(bad, e is IOException && "only reads" in e.message!!)
+            assertTrue(bad, e is IOException && "only reads and reacts" in e.message!!)
         }
         val e = runCatching { http.newCall(Request.Builder().url("https://discord.com/api/v10/channels/1/messages").post("{}".toRequestBody()).build()).execute() }.exceptionOrNull()
-        assertTrue("only reads" in e!!.message!!)
+        assertTrue("only reads and reacts" in e!!.message!!)
+        for ((method, path) in listOf("PUT" to "channels/1/pins/2", "DELETE" to "channels/1/messages/2", "DELETE" to "channels/1/messages/2/reactions/x/99", "PATCH" to "channels/1/messages/2/reactions/x/@me")) {
+            val no = runCatching { http.newCall(Request.Builder().url("https://discord.com/api/v10/$path").method(method, "{}".toRequestBody()).build()).execute() }.exceptionOrNull()
+            assertTrue(path, "only reads and reacts" in no!!.message!!)
+        }
         assertTrue(DiscordApi.allowed("https://images-ext-1.discordapp.net/x".toHttpUrl()))
     }
 

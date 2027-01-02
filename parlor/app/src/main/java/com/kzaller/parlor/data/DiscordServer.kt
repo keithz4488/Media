@@ -37,6 +37,8 @@ data class DiscordState(
     val rooms: List<Room> = emptyList(),
     /** False when the bot gets its messages with the words left out. */
     val canRead: Boolean = true,
+    /** Whether the bot has been allowed to add reactions. */
+    val canReact: Boolean = false,
     val live: Boolean = false,
     val problem: String? = null,
     /** Whether the rest of Discord, other servers and direct messages alike, is left out of Textris. */
@@ -49,7 +51,7 @@ data class DiscordState(
 
 /**
  * One Discord server, read by your own bot: history, pictures, edits and reactions, and new messages as they are
- * written while Textris is open. It never writes. What you send goes out through Discord's own app, as you.
+ * written while Textris is open. It can add a reaction when you ask it to, and never writes. What you send goes out through Discord's own app, as you.
  */
 class DiscordServer(
     context: Context, private val store: MessageStore, private val prefs: Prefs, private val scope: CoroutineScope,
@@ -182,13 +184,17 @@ class DiscordServer(
         val flags = app.optLong("flags")
         val owner = app.optJSONObject("team")?.text("owner_user_id") ?: app.optJSONObject("owner")?.text("id")
         if (owner != null) prefs.setMe(Source.DISCORD, owner)
-        val servers = JSONArray(api.get("users/@me/guilds")).objects().map { it.getString("id") to it.text("name").orEmpty() }
+        app.optJSONObject("bot")?.text("id")?.let { bot -> kept.edit { putString("bot", bot) } }
+        val guilds = JSONArray(api.get("users/@me/guilds")).objects()
+        val servers = guilds.map { it.getString("id") to it.text("name").orEmpty() }
         val chosen = kept.getString("server", null).let { was -> servers.firstOrNull { it.first == was } } ?: servers.singleOrNull()
+        // Add Reactions, or Administrator, which covers it.
+        val may = (guilds.firstOrNull { it.text("id") == chosen?.first }?.text("permissions")?.toLongOrNull() ?: 0) and (64L or 8L) != 0L
         kept.edit { putString("server", chosen?.first); putString("serverName", chosen?.second) }
         _state.update {
             it.copy(
-                connected = true, busy = chosen != null, servers = servers, server = chosen, problem = null, canRead = flags and (3L shl 18) != 0L,
-                invite = "https://discord.com/oauth2/authorize?client_id=${app.getString("id")}&scope=bot&permissions=66560",
+                connected = true, busy = chosen != null, servers = servers, server = chosen, problem = null, canRead = flags and (3L shl 18) != 0L, canReact = may,
+                invite = "https://discord.com/oauth2/authorize?client_id=${app.getString("id")}&scope=bot&permissions=66624" + chosen?.let { "&guild_id=${it.first}&disable_guild_select=true" }.orEmpty(),
             )
         }
         if (chosen != null) {
@@ -307,7 +313,7 @@ class DiscordServer(
     /** A list of messages does not say which reactions are yours. */
     private fun String?.keepingMine(was: Message): String? {
         val mine = was.tallies.filter { it.mine }.map { it.emoji }
-        return if (mine.isEmpty() || this == null) this else was.copy(reactions = this).tallies.map { it.copy(mine = it.emoji in mine) }.packed()
+        return if (mine.isEmpty() || this == null) this else was.copy(reactions = this).tallies.map { it.copy(mine = it.mine || it.emoji in mine) }.packed()
     }
 
     private suspend fun conversationFor(channel: String): Conversation {
@@ -467,7 +473,30 @@ class DiscordServer(
 
     private suspend fun tally(d: JSONObject, change: (List<Tally>, String, Boolean) -> List<Tally>) = store.transaction {
         val m = dao.byProviderKey(Said.keyOf(d.getString("message_id"))) ?: return@transaction
-        dao.update(m.copy(reactions = change(m.tallies, emojiOf(d.optJSONObject("emoji")), d.text("user_id").let { it != null && it == me }).packed()))
+        dao.update(m.copy(reactions = change(m.tallies, emojiOf(d.optJSONObject("emoji")), d.text("user_id").let { it != null && (it == me || it == kept.getString("bot", null)) }).packed()))
+    }
+
+    /** Adds the bot's reaction to a message, or takes it back if it is there. Returns what went wrong, if anything did. */
+    suspend fun react(messageId: Long, emoji: String): String? {
+        val m = dao.message(messageId) ?: return null
+        val id = Said.idOf(m.providerKey) ?: return "That message is still on its way. Try again in a moment."
+        val channel = dao.conversation(m.conversationId)?.channel ?: return null
+        val there = m.tallies.firstOrNull { sameEmoji(it.emoji, emoji) }
+        val on = there?.mine != true
+        return try {
+            api.react(channel, id, (there?.emoji ?: emoji).removePrefix(":"), on)
+            // Otherwise Discord is about to tell us itself.
+            if (!state.value.live) attempt { one.withLock { save(channel, api.messages(channel, "around=$id&limit=1"), unbroken = false) } }
+            null
+        } catch (e: Refused) {
+            when (e.code) {
+                403 -> "Your bot is not allowed to react here"
+                404 -> "That reaction can only be taken back in Discord"
+                else -> why(e)
+            }
+        } catch (e: IOException) {
+            why(e)
+        }
     }
 
     /** After everything saved has been cleared. */

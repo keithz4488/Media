@@ -183,7 +183,10 @@ class ParlorViewModel(application: Application) : AndroidViewModel(application) 
 
     // On the app's scope, so leaving the screen cannot cut a send short.
     fun send(id: String, text: String) = app.scope.launch { app.sender.send(id, text) }
-    fun react(id: String, to: Message, emoji: String) = app.scope.launch { app.sender.send(id, emoji, to.id) }
+    fun react(id: String, to: Message, emoji: String) = app.scope.launch {
+        if (dao.conversation(id)?.channel == null) app.sender.send(id, emoji, to.id)
+        else app.discord.react(to.id, emoji)?.let { withContext(Dispatchers.Main) { say(it) } }
+    }
     fun retry(messageId: Long) = app.scope.launch { app.sender.retry(messageId) }
 
     /** The "New message" screen, while it is showing. */

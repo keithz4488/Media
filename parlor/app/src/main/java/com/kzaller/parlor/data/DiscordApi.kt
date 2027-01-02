@@ -13,10 +13,12 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
+import java.net.URLEncoder
 import java.text.DateFormat
 import java.util.Collections
 import java.util.Date
@@ -25,7 +27,8 @@ import java.util.Date
 class Refused(val code: Int) : IOException("Discord answered $code")
 
 /**
- * The only thing in Textris that goes online, and it can only ask: nothing but GET, and nowhere but Discord. Written
+ * The only thing in Textris that goes online, and only to Discord. It can ask for things, and add or take back the
+ * bot's own reactions; anything else is turned down here, writing messages included. Written
  * from https://github.com/discord/discord-api-docs.
  */
 class DiscordApi(private val token: () -> String?, private val base: HttpUrl = "https://discord.com/api/v10/".toHttpUrl()) {
@@ -33,7 +36,7 @@ class DiscordApi(private val token: () -> String?, private val base: HttpUrl = "
 
     private val lock = Interceptor { chain ->
         val r = chain.request()
-        if (r.method != "GET" || !(allowed(r.url) || (test != null && r.url.host == test.host))) throw IOException("Textris only reads, and only from Discord")
+        if (!harmless(r) || !(allowed(r.url) || (test != null && r.url.host == test.host))) throw IOException("Textris only reads and reacts, and only on Discord")
         chain.proceed(r)
     }
 
@@ -69,11 +72,19 @@ class DiscordApi(private val token: () -> String?, private val base: HttpUrl = "
     private val turn = Mutex()
 
     /** One question at a time, at the pace Discord asks for. */
-    suspend fun get(path: String): String = withContext(Dispatchers.IO) {
+    suspend fun get(path: String): String = call("GET", path)
+
+    /** [emoji] is the character itself, or name:id for one of a server's own. */
+    suspend fun react(channel: String, message: String, emoji: String, on: Boolean) {
+        call(if (on) "PUT" else "DELETE", "channels/$channel/messages/$message/reactions/${URLEncoder.encode(emoji, "UTF-8")}/@me")
+    }
+
+    private suspend fun call(method: String, path: String): String = withContext(Dispatchers.IO) {
         turn.withLock {
             var tries = 0
             while (true) {
                 val request = Request.Builder().url(base.resolve(path)!!)
+                    .method(method, if (method == "PUT") ByteArray(0).toRequestBody() else null)
                     .header("User-Agent", "DiscordBot (private, 1.0)").header("Authorization", "Bot ${token().orEmpty()}").build()
                 val wait = http.newCall(request).execute().use { r ->
                     val body = r.body!!.string()
@@ -111,6 +122,9 @@ class DiscordApi(private val token: () -> String?, private val base: HttpUrl = "
     }
 
     companion object {
+        private val reaction = Regex(".*/channels/\\d+/messages/\\d+/reactions/[^/]+/@me")
+        private fun harmless(r: Request) = r.method == "GET" || (r.method in setOf("PUT", "DELETE") && reaction.matches(r.url.encodedPath))
+
         private val hosts = listOf("discord.com", "discord.gg", "discordapp.com", "discordapp.net")
         fun allowed(url: HttpUrl) = url.isHttps && hosts.any { url.host == it || url.host.endsWith(".$it") }
     }
@@ -192,17 +206,22 @@ fun readDiscord(m: JSONObject, channel: String, names: Map<String, String>): Sai
         else -> if (type in 8..11) text = "boosted the server" else return null
     }
     if (text.isEmpty() && media.isEmpty()) return null
-    val reactions = m.optJSONArray("reactions").objects().map { r -> Tally(emojiOf(r.optJSONObject("emoji")), r.optInt("count"), false) }
+    val reactions = m.optJSONArray("reactions").objects().map { r -> Tally(emojiOf(r.optJSONObject("emoji")), r.optInt("count"), r.optBoolean("me")) }
     return Said(id, author.text("id").orEmpty(), nameOf(author), text, media, reactions.packed())
 }
 
 internal fun emojiOf(e: JSONObject?): String {
     val name = e?.text("name") ?: return "\u2753"
-    return if (e.text("id") != null) ":$name:" else name
+    return e.text("id")?.let { ":$name:$it" } ?: name
 }
 
-/** Discord counts reactions rather than saying whose they are. */
-data class Tally(val emoji: String, val count: Int, val mine: Boolean)
+/** Discord counts reactions rather than saying whose they are. One of a server's own emoji is ":name:id". */
+data class Tally(val emoji: String, val count: Int, val mine: Boolean) {
+    val shown get() = if (emoji.length > 2 && emoji.startsWith(":")) emoji.substringBeforeLast(':') + ":" else emoji
+}
+
+/** A red heart can come with or without a mark that says "in colour". */
+internal fun sameEmoji(a: String, b: String) = a.replace("\uFE0F", "") == b.replace("\uFE0F", "")
 
 @JvmName("packedTallies")
 fun List<Tally>.packed(): String? = filter { it.count > 0 }.takeIf { it.isNotEmpty() }?.joinToString("\n") { "${it.count}${if (it.mine) "+" else ""} ${it.emoji}" }

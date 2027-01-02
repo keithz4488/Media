@@ -105,6 +105,8 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         vm.discord.live(true)
+        // Perhaps just back from allowing it.
+        if (vm.discord.state.value.run { invite != null && server != null && !canReact }) vm.discord.check()
     }
 
     override fun onStop() {
@@ -288,6 +290,7 @@ class MainActivity : ComponentActivity() {
                     draft = { vm.saveDraft(id, it) }, carried = { vm.carriedTo(id) }, find = { vm.find(id, it) }, reach = { vm.reach(it) },
                     pictures = { vm.pictures(id) }, targets = { vm.targets(id) }, forward = { to, m -> vm.forward(to, m) },
                     share = ::share, save = ::saveToGallery, delete = { vm.delete(it) }, mute = { vm.mute(id, it) }, rename = { vm.rename(id, it) },
+                    botReacts = discord.canReact, letBotReact = { discord.invite?.let { launch { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(it))) } } },
                     inDiscord = if (state.conversation.channel != null && discord.connected) ({ openChannel(state.conversation, it, sideBySide) }) else null,
                     openPart = ::openPart, mic = mic,
                     later = LaterActions(

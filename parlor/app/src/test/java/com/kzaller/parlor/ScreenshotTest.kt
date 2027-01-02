@@ -368,6 +368,13 @@ class ScreenshotTest {
     private fun server(d: DiscordState) = @androidx.compose.runtime.Composable {
         Box(Modifier.background(LocalRoom.current.ground).padding(20.dp).fillMaxSize()) { DiscordSetup(d, DiscordActions()) }
     }
+    @Test fun discordReactions() = shoot("discord-reactions") {
+        fun m(id: Long, text: String, tallies: String?, mine: Boolean = false) = Message(id, "x", if (mine) null else "Ozzie", text, ago(id.toInt()), mine, if (mine) Delivery.SENT else Delivery.RECEIVED, providerKey = "file:discord:$id", reactions = tallies)
+        ChatScreen(
+            ChatState(Conversation("x", Source.DISCORD, "#general", isGroup = true, channel = "9", lastAt = now), listOf(m(1, "on my way", "1 \uD83D\uDE02", true), m(2, "raid at 8?", "3+ \uD83D\uDD25\n2 :pog:55\n1 \u2764\uFE0F")), Route.APP_REPLY),
+            ChatActions(back = {}, inDiscord = {}, botReacts = true),
+        )
+    }
     @Test fun discordNew() = shoot("discord-new") { server(DiscordState())() }
     @Test fun discordInvite() = shoot("discord-invite") { server(DiscordState(connected = true, invite = "x"))() }
     @Test fun discordOn() = shoot("discord-on") {
