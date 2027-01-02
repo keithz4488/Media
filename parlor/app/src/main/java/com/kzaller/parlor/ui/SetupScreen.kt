@@ -200,6 +200,10 @@ fun SetupScreen(state: SetupState, actions: SetupActions) {
                         Modifier.fillMaxWidth().clip(gameShape(2, 4.dp)).clickable { confirmForget = true }.padding(vertical = 16.dp),
                         style = MaterialTheme.typography.titleMedium, color = room.danger,
                     )
+                    // The release's number; each one's version code is one more.
+                    val context = androidx.compose.ui.platform.LocalContext.current
+                    val build = remember { runCatching { androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(context.packageManager.getPackageInfo(context.packageName, 0)) - 1 }.getOrDefault(0) }
+                    if (build > 0) Text("$name build $build", Modifier.padding(top = 16.dp), style = MaterialTheme.typography.bodyMedium, color = room.quiet)
                 } else {
                     Spacer(Modifier.height(28.dp))
                     Pill("Press start", Modifier.fillMaxWidth(), actions.done)
