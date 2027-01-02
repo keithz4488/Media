@@ -50,7 +50,7 @@ class ParityTest {
             db.execSQL("INSERT INTO messages VALUES (1,'a','Ana','hi',5,0,'RECEIVED',NULL,'sms:1',NULL)")
             db.version = 1
         }
-        val db = Room.databaseBuilder(context, ParlorDatabase::class.java, "old.db").addMigrations(ParlorDatabase.TO_2).allowMainThreadQueries().build()
+        val db = Room.databaseBuilder(context, ParlorDatabase::class.java, "old.db").addMigrations(ParlorDatabase.TO_2, ParlorDatabase.TO_3).allowMainThreadQueries().build()
         val row = db.dao().inbox().first().single()
         assertEquals("Ana", row.conversation.name); assertTrue(row.conversation.pinned); assertEquals(1, row.unread)
         assertEquals("hi", db.dao().watchMessages("a", 10).first().single().text)
@@ -105,11 +105,30 @@ class ParityTest {
         assertEquals(1L, Replies.target(Replies.read(sent)!!, listOf(answer, asked), 0)!!.id)
         // Answering or reacting to an answer uses its own words.
         assertEquals(Reply("yes!", "great"), Replies.read(Replies.write("great", answer)))
-        val heart = Message(3, "a", "Ana", Reactions.write("\u2764\uFE0F", answer, 60), 3)
+        val heart = Message(3, "a", "Ana", "Loved \u201Cyes!\u201D", 3)
         assertEquals(setOf(2L), Reactions.fold(listOf(heart, answer, asked)).reactions.keys)
         val long = Message(4, "a", "Ana", "word ".repeat(60), 1)
         assertEquals(4L, Replies.target(Replies.read(Replies.write("ok", long))!!, listOf(answer, long), 0)!!.id)
         for (s in listOf("> only a quote", "5 > 3", ">not one\nx")) assertNull(s, Replies.read(s))
+    }
+
+    @Test fun `your reaction is only the emoji, hung on the right message`() = runBlocking {
+        val db = memory(); val store = MessageStore(db); val dao = store.dao
+        dao.insert(Conversation("a", Source.TEXTS, "Ana"))
+        val now = System.currentTimeMillis()
+        store.ingest(Message(conversationId = "a", text = "ok", at = now - 9_000, providerKey = "sms:1"))
+        store.ingest(Message(conversationId = "a", text = "ok", at = now - 5_000, providerKey = "sms:2"))
+        val first = dao.byProviderKey("sms:1")!!
+        val sent = store.addOutgoing("a", "\uD83D\uDC4D", now, reactsTo = first.id)
+        dao.moveDelivery(sent, com.kzaller.parlor.data.Delivery.SENDING, com.kzaller.parlor.data.Delivery.SENT)
+        // The phone's own copy of it joins the same row.
+        store.ingest(Message(conversationId = "a", text = "\uD83D\uDC4D", at = now + 900, fromMe = true, providerKey = "sms:3"))
+        val folded = Reactions.fold(dao.watchMessages("a", 9).first())
+        assertEquals(2, folded.messages.size)
+        assertEquals("\uD83D\uDC4D", folded.reactions.getValue(first.id).single().emoji)
+        // The same emoji sent as a message stays one.
+        assertEquals(1, Reactions.fold(listOf(Message(9, "a", null, "\uD83D\uDC4D", 9, true), first)).messages.count { it.fromMe })
+        db.close()
     }
 
     @Test fun `discord words`() {

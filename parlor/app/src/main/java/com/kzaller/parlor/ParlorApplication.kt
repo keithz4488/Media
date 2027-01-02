@@ -28,7 +28,7 @@ import kotlinx.coroutines.launch
 class ParlorApplication : Application(), ImageLoaderFactory {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val prefs by lazy { Prefs(this) }
-    val store by lazy { MessageStore(Room.databaseBuilder(this, ParlorDatabase::class.java, "parlor.db").addMigrations(ParlorDatabase.TO_2).build()) }
+    val store by lazy { MessageStore(Room.databaseBuilder(this, ParlorDatabase::class.java, "parlor.db").addMigrations(ParlorDatabase.TO_2, ParlorDatabase.TO_3).build()) }
     val contacts by lazy { Contacts(this) }
     val sms by lazy { SmsSync(this, store, contacts, prefs) }
     val notifications by lazy { NotificationInbox(this, store, sms, prefs, alerts) }

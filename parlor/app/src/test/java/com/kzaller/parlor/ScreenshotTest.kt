@@ -166,20 +166,20 @@ class ScreenshotTest {
         val sent = mutableListOf<String>()
         val base = chat(Source.MESSENGER, Route.APP_REPLY)
         var state by mutableStateOf(base)
-        compose.setContent { ParlorTheme { ChatScreen(state, ChatActions(back = {}, send = { sent += it })) } }
+        compose.setContent { ParlorTheme { ChatScreen(state, ChatActions(back = {}, react = { m, e -> val it = "$e on ${m.text}"; sent += it })) } }
         compose.onNodeWithText("ok crisis over").performTouchInput { longClick() }
         compose.waitForIdle()
         compose.onAllNodes(isRoot())[1].captureRoboImage("build/screens/react-menu.png", roborazziOptions = RoborazziOptions(taskType = RoborazziTaskType.Record))
         compose.onNodeWithText("\u2764\uFE0F").performClick()
         compose.waitForIdle()
-        org.junit.Assert.assertEquals(listOf("\u2764\uFE0F to \u201Cok crisis over\u201D"), sent)
+        org.junit.Assert.assertEquals(listOf("\u2764\uFE0F on ok crisis over"), sent)
         state = base.copy(messages = listOf(
             Message(21, "x", "Priya Raman", "Laughed at \u201CCheck under the seat too\u201D", ago(0), false),
-            Message(20, "x", null, sent.single(), ago(0), true, Delivery.SENT),
+            Message(20, "x", null, "\u2764\uFE0F", ago(0), true, Delivery.SENT, reactsTo = 7),
         ) + base.messages)
         compose.waitForIdle()
         compose.onNodeWithContentDescription("You reacted \u2764\uFE0F").assertIsDisplayed()
-        compose.onNodeWithText(sent.single()).assertDoesNotExist()
+        compose.onNodeWithText("\u2764\uFE0F").assertDoesNotExist()
         save("reactions")
     }
     @Test fun addingAPicture() {
@@ -220,7 +220,7 @@ class ScreenshotTest {
         val sent = mutableListOf<String>()
         val base = chat(Source.MESSENGER, Route.APP_REPLY)
         val reply = Message(40, "x", null, "> Found the charger, it was in the blue bag the whole time\nmystery solved", ago(0), true, Delivery.SENT)
-        compose.setContent { ParlorTheme { ChatScreen(base.copy(messages = listOf(Message(41, "x", "Priya Raman", "\uD83D\uDE02", ago(0)), reply) + base.messages), ChatActions(back = {}, send = { sent += it })) } }
+        compose.setContent { ParlorTheme { ChatScreen(base.copy(messages = listOf(Message(41, "x", "Priya Raman", "\uD83D\uDE02", ago(0)), reply) + base.messages), ChatActions(back = {}, send = { sent += it }, react = { m, e -> sent += "$e on ${m.text}" })) } }
         compose.onNodeWithText("mystery solved").assertIsDisplayed()
         compose.onNodeWithText("ok crisis over").performTouchInput { swipeRight(startX = left, endX = left + 400f, durationMillis = 300) }
         compose.waitForIdle()
@@ -233,7 +233,7 @@ class ScreenshotTest {
         compose.onNodeWithText("Replying to Priya Raman").assertDoesNotExist()
         compose.onNodeWithText("ok crisis over").performTouchInput { doubleClick() }
         compose.waitForIdle()
-        org.junit.Assert.assertEquals("\u2764\uFE0F to \u201Cok crisis over\u201D", sent.last())
+        org.junit.Assert.assertEquals("\u2764\uFE0F on ok crisis over", sent.last())
         compose.onNodeWithText("ok crisis over").performTouchInput { longClick() }
         compose.onNodeWithText("Forward or share").assertExists()
         compose.onNodeWithText("Delete from Textris").assertExists()

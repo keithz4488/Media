@@ -46,9 +46,9 @@ Twenty-two, from a 1972 paddle game to a 2022 open world; Vapor Arcade is the de
 
 ## Reactions
 
-Hold a message to react. Other apps do not let anything outside them attach a real reaction, so it goes out as a
-short reply, `👍 to “message”`. Textris shows those, and the ones iPhones and Google Messages send as text, as a
-badge on the message.
+Hold a message to react, or double-tap for a heart. Other apps do not let anything outside them attach a real
+reaction, so the emoji goes out by itself as a message. Textris shows it as a badge on the message it was for, and
+does the same with the sentences iPhones and Google Messages send.
 
 ## Pictures, GIFs and files
 
@@ -58,7 +58,7 @@ when their app puts it in the notification, and offers to open that app when it 
 
 ## Replies and the rest
 
-Swipe a message to answer it. Like reactions, a true reply belongs to the app that owns the chat, so it goes out as
+Swipe a message to answer it. Like a reaction, a true reply belongs to the app that owns the chat, so it goes out as
 `> their words` above yours, which Discord draws as a quote. Textris shows the quote, and tapping it goes to the message.
 
 Also here: double-tap for a heart, forward, delete (from Textris only), search in a chat, photos, nicknames, mute,

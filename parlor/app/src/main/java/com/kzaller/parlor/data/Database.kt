@@ -71,6 +71,8 @@ data class Message(
     val notifKey: String? = null,
     /** Deleted here. The row stays, because its keys are what stop the same message from coming back. */
     @ColumnInfo(defaultValue = "0") val hidden: Boolean = false,
+    /** Set when this is only an emoji you hung on another message: that message's id. */
+    val reactsTo: Long? = null,
 )
 
 data class InboxRow(
@@ -253,11 +255,14 @@ interface ParlorDao {
     @Query("DELETE FROM conversations") suspend fun deleteConversations()
 }
 
-@Database(entities = [Conversation::class, Message::class], version = 2, exportSchema = false)
+@Database(entities = [Conversation::class, Message::class], version = 3, exportSchema = false)
 abstract class ParlorDatabase : RoomDatabase() {
     abstract fun dao(): ParlorDao
 
     companion object {
+        val TO_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) = db.execSQL("ALTER TABLE messages ADD COLUMN reactsTo INTEGER")
+        }
         val TO_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE conversations ADD COLUMN nickname TEXT")

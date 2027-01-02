@@ -33,7 +33,8 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Parlor">
 
-        <!-- The icon is a see-through outline. This stops Samsung's launcher from putting a plate behind it. -->
+        <!-- The icon is a see-through outline. Older Samsung launchers read this and leave out
+             the plate behind it; newer ones draw one whatever an app says. -->
         <meta-data
             android:name="com.samsung.android.icon_container.has_icon_container"
             android:value="true" />

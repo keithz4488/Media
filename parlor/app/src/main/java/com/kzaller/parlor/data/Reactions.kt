@@ -6,8 +6,8 @@ data class Reaction(val emoji: String, val who: String?, val mine: Boolean)
 data class Folded(val messages: List<Message>, val reactions: Map<Long, List<Reaction>>)
 
 /**
- * Only the app that owns a chat can attach a real reaction. What can be sent from outside is the sentence phones
- * have always fallen back to, like \u2018\u2764\uFE0F to \u201Cmessage\u201D\u2019, so that is written here, and read wherever it turns up.
+ * Only the app that owns a chat can attach a real reaction. Yours go out as the bare emoji, and [Message.reactsTo]
+ * keeps what it was for. Other phones send a sentence instead, like ‘Loved “message”’, which is read here.
  */
 object Reactions {
     val quick = listOf("\uD83D\uDC4D", "\u2764\uFE0F", "\uD83D\uDE02", "\uD83D\uDE2E", "\uD83D\uDE22", "\uD83D\uDE21")
@@ -25,12 +25,6 @@ object Reactions {
 
     private fun plain(text: String) = text.replace(padding, "").replace(space, " ").trim()
 
-    fun write(emoji: String, to: Message, room: Int): String {
-        val text = plain(Replies.body(to.text))
-        if (text.isEmpty()) return "$emoji to a photo"
-        return "$emoji to \u201C${if (text.length <= room) text else text.take(room - 1).trimEnd() + "\u2026"}\u201D"
-    }
-
     /** The emoji, and what it was about: null for a photo. */
     fun read(text: String): Pair<String, String?>? {
         val t = plain(text)
@@ -47,14 +41,14 @@ object Reactions {
     }
 
     fun fold(messages: List<Message>): Folded {
-        val read = messages.map { if (it.delivery == Delivery.FAILED) null else read(it.text) }
+        val read = messages.map { if (it.delivery == Delivery.FAILED) null else if (it.reactsTo != null) it.text to null else read(it.text) }
         if (read.all { it == null }) return Folded(messages, emptyMap())
         val hung = HashMap<Long, MutableList<Reaction>>()
         val gone = HashSet<Long>()
         messages.forEachIndexed { i, m ->
             val (emoji, quote) = read[i] ?: return@forEachIndexed
             // Not loaded, or never here: leave it as the message it came as.
-            val target = (i + 1 until messages.size).firstOrNull { read[it] == null && about(quote, messages[it]) }?.let { messages[it] } ?: return@forEachIndexed
+            val target = (i + 1 until messages.size).firstOrNull { if (m.reactsTo != null) messages[it].id == m.reactsTo else read[it] == null && about(quote, messages[it]) }?.let { messages[it] } ?: return@forEachIndexed
             gone += m.id
             val list = hung.getOrPut(target.id) { mutableListOf() }
             // Newest first, so a changed mind replaces the older reaction.

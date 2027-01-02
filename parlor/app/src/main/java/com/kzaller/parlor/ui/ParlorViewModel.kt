@@ -129,7 +129,7 @@ class ParlorViewModel(application: Application) : AndroidViewModel(application) 
     fun saveDraft(id: String, text: String) = app.scope.launch { dao.setDraft(id, text) }
 
     suspend fun find(id: String, words: String): List<Message> =
-        if (words.isBlank()) emptyList() else dao.find(id, MessageStore.likePattern(words)).filter { Reactions.read(it.text) == null }
+        if (words.isBlank()) emptyList() else dao.find(id, MessageStore.likePattern(words)).filter { it.reactsTo == null && Reactions.read(it.text) == null }
     suspend fun pictures(id: String) = dao.pictures(id)
     suspend fun picture(address: String) = app.files.picture(address)
     suspend fun saveToGallery(address: String) = app.files.saveToGallery(address)
@@ -158,6 +158,7 @@ class ParlorViewModel(application: Application) : AndroidViewModel(application) 
 
     // On the app's scope, so leaving the screen cannot cut a send short.
     fun send(id: String, text: String) = app.scope.launch { app.sender.send(id, text) }
+    fun react(id: String, to: Message, emoji: String) = app.scope.launch { app.sender.send(id, emoji, to.id) }
     fun retry(messageId: Long) = app.scope.launch { app.sender.retry(messageId) }
 
     fun startText(number: String) = viewModelScope.launch { app.sms.open(number)?.let(::open) }

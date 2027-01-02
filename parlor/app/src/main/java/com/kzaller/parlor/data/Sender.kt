@@ -40,11 +40,11 @@ class Sender(private val context: Context, private val store: MessageStore, priv
     fun smsAllowed() = context.checkSelfPermission(Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED
 
     /** False when it is already known not to have gone out. */
-    suspend fun send(conversationId: String, text: String): Boolean {
+    suspend fun send(conversationId: String, text: String, reactsTo: Long? = null): Boolean {
         val c = dao.conversation(conversationId) ?: return false
         val newest = dao.latestInbound(c.id)
         val route = routeFor(c, inbox.handles.value[c.id], smsAllowed(), newest != null && newest.providerKey == null)
-        val id = store.addOutgoing(c.id, text, System.currentTimeMillis())
+        val id = store.addOutgoing(c.id, text, System.currentTimeMillis(), reactsTo = reactsTo)
         when (route) {
             Route.SMS -> try {
                 sendSms(id, c.address!!, text.trim())
@@ -76,7 +76,7 @@ class Sender(private val context: Context, private val store: MessageStore, priv
             return
         }
         dao.deleteMessage(messageId)
-        send(m.conversationId, m.text)
+        send(m.conversationId, m.text, m.reactsTo)
     }
 
     private fun sendSms(id: Long, address: String, text: String) {

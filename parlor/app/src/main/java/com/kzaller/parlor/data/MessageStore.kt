@@ -44,7 +44,7 @@ class MessageStore(private val db: ParlorDatabase) {
             val twin = dao.claimForNotif(to.id, m.fromMe, m.text, m.at, m.at - MATCH_WINDOW_MS, m.at + MATCH_WINDOW_MS) ?: continue
             if (twin.providerKey == null) continue
             dao.deleteMessage(m.id)
-            dao.update(twin.copy(sender = twin.sender ?: m.sender, attachment = twin.attachment ?: m.attachment, notifKey = if (keepKeys) m.notifKey else null))
+            dao.update(twin.copy(sender = twin.sender ?: m.sender, attachment = twin.attachment ?: m.attachment, reactsTo = twin.reactsTo ?: m.reactsTo, notifKey = if (keepKeys) m.notifKey else null))
         }
         for (c in listOf(from, to)) refreshLast(c.id)
     }
@@ -113,8 +113,8 @@ class MessageStore(private val db: ParlorDatabase) {
     }
 
     /** Adds a message typed here, before we know whether it went out. */
-    suspend fun addOutgoing(conversationId: String, text: String, now: Long, attachment: String? = null): Long = db.withTransaction {
-        val m = Message(conversationId = conversationId, text = text.trim(), at = now, fromMe = true, delivery = Delivery.SENDING, attachment = attachment)
+    suspend fun addOutgoing(conversationId: String, text: String, now: Long, attachment: String? = null, reactsTo: Long? = null): Long = db.withTransaction {
+        val m = Message(conversationId = conversationId, text = text.trim(), at = now, fromMe = true, delivery = Delivery.SENDING, attachment = attachment, reactsTo = reactsTo)
         val id = dao.insert(m)
         touch(m)
         dao.markRead(conversationId, now)

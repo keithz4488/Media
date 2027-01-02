@@ -43,13 +43,12 @@ class LooksAndReactionsTest {
         val long = "word ".repeat(60).trim()
         val target = m(1, long)
         val f = Reactions.fold(listOf(
-            m(6, Reactions.write("\uD83D\uDC4D", target, 60), mine = true, d = Delivery.FAILED),
-            m(5, Reactions.write("\u2764\uFE0F", target, 60), mine = true), m(4, Reactions.write("\uD83D\uDE2E", target, 60), mine = true),
+            m(6, "\uD83D\uDC4D", mine = true, d = Delivery.FAILED).copy(reactsTo = 1),
+            m(5, "\u2764\uFE0F", mine = true).copy(reactsTo = 1), m(4, "\uD83D\uDE2E to \u201C${long.take(59).trimEnd()}\u2026\u201D", mine = true),
             m(3, "Loved \u201Cnot loaded\u201D"), m(2, "", photo = "file:x"), target,
         ))
         // A failed one stays visible so it can be tried again, and one about nothing we have stays a message.
         assertEquals(listOf(6L, 3L, 2L, 1L), f.messages.map { it.id })
         assertEquals(listOf("\u2764\uFE0F"), f.reactions.getValue(1).map { it.emoji })
-        assertEquals("\uD83D\uDE22 to a photo", Reactions.write("\uD83D\uDE22", m(2, "", photo = "file:x"), 60))
     }
 }

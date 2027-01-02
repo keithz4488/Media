@@ -150,6 +150,7 @@ class ChatActions(
     /** Null when the inbox is showing alongside. */
     val back: (() -> Unit)? = null,
     val send: (String) -> Unit = {},
+    val react: (Message, String) -> Unit = { _, _ -> },
     val attach: suspend (Uri) -> Attached? = { null },
     val sendFile: (String, Attached) -> Unit = { _, _ -> },
     val retry: (Long) -> Unit = {},
@@ -185,7 +186,6 @@ fun ChatScreen(state: ChatState, actions: ChatActions) {
     val folded = remember(state.messages) { Reactions.fold(state.messages) }
     val messages = folded.messages
     var pickFor by remember { mutableStateOf<Message?>(null) }
-    val react = { m: Message, emoji: String -> actions.send(Reactions.write(emoji, m, if (state.route == Route.SMS) 140 else 60)) }
     var replyTo by remember { mutableStateOf<Message?>(null) }
     var viewing by remember { mutableStateOf<Message?>(null) }
     var forwarding by remember { mutableStateOf<Message?>(null) }
@@ -265,7 +265,7 @@ fun ChatScreen(state: ChatState, actions: ChatActions) {
                         joinsOlder = !newDay && together(older, m),
                         joinsNewer = newer != null && sameDay(m.at, newer.at) && together(m, newer),
                         reactions = folded.reactions[m.id].orEmpty(),
-                        onReact = if (state.route == Route.NONE) null else ({ react(m, it) }),
+                        onReact = if (state.route == Route.NONE) null else ({ actions.react(m, it) }),
                         onMore = { pickFor = m },
                         onRetry = { actions.retry(m.id) },
                         onOpen = actions.openOriginal,
@@ -310,7 +310,7 @@ fun ChatScreen(state: ChatState, actions: ChatActions) {
         Asking.MUTE -> MuteDialog({ asking = null }, actions.mute)
         null -> {}
     }
-    pickFor?.let { m -> EmojiSheet({ pickFor = null }) { react(m, it); pickFor = null } }
+    pickFor?.let { m -> EmojiSheet({ pickFor = null }) { actions.react(m, it); pickFor = null } }
 }
 
 /** Swipe a message either way to answer it. */
@@ -460,7 +460,7 @@ private fun MessageMenu(
                 IconButton({ close(); onMore() }, Modifier.size(44.dp)) { Icon(Icons.Rounded.Add, "More emoji") }
             }
             Text(
-                "${appName(source).replaceFirstChar(Char::uppercase)} gets it as a short reply.",
+                "${appName(source).replaceFirstChar(Char::uppercase)} gets just the emoji.",
                 Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall, color = room.quiet,
             )
         } else Text(
